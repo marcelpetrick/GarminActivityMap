@@ -15,6 +15,10 @@ class ExportStopped(RuntimeError):
     """The current run must stop making requests to Garmin."""
 
 
+class ExportFailed(RuntimeError):
+    """The activity list could not be collected; a later run may succeed."""
+
+
 def error_chain(exc: BaseException) -> Iterator[BaseException]:
     seen: set[int] = set()
     current: BaseException | None = exc

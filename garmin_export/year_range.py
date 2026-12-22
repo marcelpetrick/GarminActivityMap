@@ -21,7 +21,7 @@ from .cli import (
     validate_date_arg,
     verbose_log,
 )
-from .request_errors import ExportStopped
+from .request_errors import ExportFailed, ExportStopped
 
 DEFAULT_END_YEAR = 2017
 DEFAULT_OUTPUT_ROOT = Path("data/garmin")
@@ -52,7 +52,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         client = authenticate_client(config.tokenstore)
         results = export_year_range(client, config)
-    except ExportStopped as exc:
+    except (ExportFailed, ExportStopped) as exc:
         print(str(exc))
         return 1
 
@@ -243,9 +243,15 @@ def export_year_range(
     for position, year in enumerate(years, start=1):
         print(f"Year {year} ({position}/{len(years)})")
         verbose_log(config.verbose, f"Exporting Garmin activities for {year}")
-        result = export_activities(
-            client, export_config_for_year(config, year, today), executor
-        )
+        try:
+            result = export_activities(
+                client, export_config_for_year(config, year, today), executor
+            )
+        except ExportFailed, ExportStopped:
+            # Completed years stay valid, so report them before giving up.
+            for line in describe_year_range_results(results) if results else ():
+                print(line)
+            raise
         results.append(result)
         verbose_log(
             config.verbose,

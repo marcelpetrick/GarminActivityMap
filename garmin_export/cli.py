@@ -7,7 +7,7 @@ import os
 import random
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -17,6 +17,7 @@ from .authentication import stop_on_auth_block
 from .estimates import DownloadEstimate, expected_request_wait
 from .request_errors import (
     AUTH_BLOCK_STATUSES,
+    ExportFailed,
     ExportStopped,
     retry_after_seconds,
     status_code,
@@ -31,6 +32,7 @@ DEFAULT_MAX_RETRIES = 5
 DEFAULT_BACKOFF_INITIAL_SECONDS = 2.0
 DEFAULT_BACKOFF_MAX_SECONDS = 60.0
 PROGRESS_REPORT_INTERVAL = 10
+MAX_REPORTED_FAILURES = 10
 DETAIL_KEYS = frozenset({"activity", "details"})
 ACTIVITY_LIST_PATH = "/activitylist-service/activities/search/activities"
 MAX_ACTIVITY_PAGES = 10_000
@@ -86,6 +88,7 @@ class ExportResult:
     downloaded_count: int = 0
     first_activity_date: str | None = None
     last_activity_date: str | None = None
+    failure_reasons: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -111,6 +114,7 @@ class ExportProgress:
     retries: int = 0
     estimated_completion_at: str | None = None
     failed_activity_ids: list[str] | None = None
+    failure_reasons: dict[str, str] = field(default_factory=dict)
     status: str = "collecting"
     stopped_reason: str | None = None
     download_estimate: DownloadEstimate | None = None
@@ -196,7 +200,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         client = authenticate_client(config.tokenstore)
         result = export_activities(client, config)
-    except ExportStopped as exc:
+    except (ExportFailed, ExportStopped) as exc:
         print(str(exc))
         return 1
 
@@ -408,6 +412,13 @@ def export_activities(
     except ExportStopped as exc:
         record_stopped_export(config, progress, exc)
         raise
+    except Exception as exc:
+        failure = ExportFailed(
+            f"Could not collect activities for {date_range_label(config)}: "
+            f"{failure_reason(exc)}. Run the same command again to resume."
+        )
+        record_stopped_export(config, progress, failure, status="failed")
+        raise failure from exc
     activity_total = len(activities)
     progress.total = activity_total
     progress.pending = activity_total
@@ -463,6 +474,7 @@ def export_activities(
                 progress.pending -= 1
                 if progress.failed_activity_ids is not None:
                     progress.failed_activity_ids.append(activity_id)
+                progress.failure_reasons[activity_id] = failure_reason(exc)
                 update_progress(config.output_dir, progress)
                 verbose_log(
                     config.verbose,
@@ -507,6 +519,7 @@ def export_activities(
         downloaded_count=downloaded_count,
         first_activity_date=plan.first_activity_date,
         last_activity_date=plan.last_activity_date,
+        failure_reasons=dict(progress.failure_reasons),
     )
     write_json(config.output_dir / "manifest.json", asdict(manifest))
     for line in describe_result(manifest, monotonic_seconds() - started_at):
@@ -578,10 +591,17 @@ def saved_detail_components(config: ExportConfig, output_file: Path) -> dict[str
     return payload
 
 
+def failure_reason(exc: Exception) -> str:
+    return str(exc) or type(exc).__name__
+
+
 def record_stopped_export(
-    config: ExportConfig, progress: ExportProgress, exc: ExportStopped
+    config: ExportConfig,
+    progress: ExportProgress,
+    exc: ExportFailed | ExportStopped,
+    status: str = "stopped",
 ) -> None:
-    progress.status = "stopped"
+    progress.status = status
     progress.stopped_reason = str(exc)
     progress.estimated_completion_at = None
     progress.updated_at = datetime.now(UTC).replace(microsecond=0).isoformat()
@@ -679,6 +699,8 @@ def describe_plan(plan: ExportPlan, config: ExportConfig) -> tuple[str, ...]:
 
 
 def describe_result(result: ExportResult, elapsed_seconds: float) -> tuple[str, ...]:
+    reported = list(result.failure_reasons.items())[:MAX_REPORTED_FAILURES]
+    unreported = len(result.failure_reasons) - len(reported)
     return (
         f"Export finished for {result.output_dir} in "
         f"{format_duration(elapsed_seconds)}",
@@ -686,6 +708,8 @@ def describe_result(result: ExportResult, elapsed_seconds: float) -> tuple[str, 
         f"  Already present   : {result.skipped_existing_count}",
         f"  Failed            : {result.failed_count} "
         f"(retried {result.retry_count} times)",
+        *(f"    {activity_id}: {reason}" for activity_id, reason in reported),
+        *((f"    ... and {unreported} more in manifest.json",) if unreported else ()),
         f"  Manifest entries  : {result.activity_count}",
     )
 
