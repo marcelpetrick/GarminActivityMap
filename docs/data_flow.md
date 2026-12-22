@@ -95,13 +95,19 @@ sequenceDiagram
       Worker->>Render: prepare_tracks_parallel(batch)
       Render-->>Worker: projected LOD geometry, markers, bounds
       Worker-->>Window: queued PreparedLoad batch signal
-      Window->>Canvas: append prepared batch and extend spatial index
+      alt First batch of this load
+        Window->>Canvas: set_prepared_tracks and fit viewport
+      else Later batch
+        Window->>Canvas: append batch, extend spatial index, fit until the user moves the map
+      end
     end
     Worker->>Cache: atomically store versioned snapshot
   end
   Worker-->>Window: queued final PreparedLoad signal
-  Window->>Canvas: set_prepared_tracks(tracks, render_tracks)
-  Canvas->>Canvas: install lazy path holders and fit viewport
+  opt Batches did not already install every track
+    Window->>Canvas: set_prepared_tracks(tracks, render_tracks)
+    Canvas->>Canvas: install lazy path holders and fit viewport
+  end
   Canvas-->>Window: first repaint requested
 
   User->>Canvas: drag or wheel event
@@ -136,9 +142,9 @@ without failing the GUI.
 The loader and process-preparation APIs support multiple workers, but measured
 defaults remain one worker because four threads did not improve local SSD JSON
 loading and four processes were slower after serialization. Tile network and
-disk work continues in an independent two-worker pool whose downloads share a
-minimum interval, so the provider sees a paced request stream instead of a
-burst.
+disk work continues in an independent two-worker pool whose downloads share one
+pace: up to 24 tiles may start immediately after a pause, and at most five per
+second follow, so a fresh view fills quickly without a sustained burst.
 
 ## Module and Thread Boundaries
 
@@ -257,15 +263,15 @@ phase. The current state of this pipeline is:
   prepared batches of 50 tracks, so tracks appear while the archive is still
   being read;
 - parsed tracks and prepared geometry are reused from a versioned disk cache
-  keyed by the source fingerprint and the geometry parameters that produced the
-  snapshot;
+  keyed by the source fingerprint, the parser tables, and the geometry
+  parameters that produced the snapshot;
 - retained Qt paths are materialised lazily, per level, the first time a level
   is painted;
 - the spatial index is extended in place as batches arrive rather than rebuilt
   per batch, and each frame performs exactly one viewport query that both the
   track and label passes consume;
 - `localPipeline.sh` gates load-to-first-display for 1,000 synthetic tracks at
-  eight seconds, and the same script runs in GitHub Actions.
+  eight seconds of CPU time, and the same script runs in GitHub Actions.
 
 The architecture remains clean at the package-dependency level, but
 `activity_map.widgets` still owns data loading orchestration, tile lifecycle,

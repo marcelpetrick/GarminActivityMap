@@ -34,7 +34,8 @@ python benchmarks/benchmark_map_render.py \
   --frames 12
 ```
 
-The benchmark measures:
+The baseline below was captured with the 2026-06-23 version of the script, which
+measured:
 
 - render preparation;
 - `MapCanvas.set_tracks`, including render preparation and viewport fitting;
@@ -43,6 +44,10 @@ The benchmark measures:
 - full-geometry frames;
 - repeated deep-zoom pans;
 - repeated deep-zoom wheel zooms.
+
+The current script times `set_prepared_tracks` with already prepared tracks,
+replaces the full-geometry frames with adaptive level of detail, and adds two
+cached-gesture scenarios, so its rows do not map one to one to that baseline.
 
 It intentionally disables network tiles and uses offscreen Qt. This isolates
 CPU-side track rendering. Run it on the target desktop with the normal display

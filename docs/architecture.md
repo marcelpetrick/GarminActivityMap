@@ -88,6 +88,7 @@ flowchart LR
   prepared_cache --> render
   prepared_cache --> geo
   prepared_cache --> models
+  loader --> dates
   loader --> geo
   loader --> models
   render --> geo
@@ -109,13 +110,13 @@ flowchart LR
 - `activity_map.geo` owns coordinate bounds, Web Mercator projection, viewport transforms, pan, zoom, and fit behavior.
 - `activity_map.render` prepares projected marker geometry and multi-level simplified geometry so painting remains responsive.
 - `activity_map.loading` coordinates cooperatively cancellable background loading and immutable prepared snapshots without blocking the GUI thread.
-- `activity_map.dates` parses and formats the single `YYYY-MM-DD` date vocabulary shared by the UI and the settings store.
+- `activity_map.dates` parses and formats the single `YYYY-MM-DD` date vocabulary shared by the loader, the UI, and the settings store.
 - `activity_map.filters` reports the date span of a prepared set and selects the tracks inside an inclusive, optionally open-ended range.
 - `activity_map.replay` maps replay progress onto a date span and reports which tracks have been reached, so the animation itself is pure and testable.
 - `activity_map.lod` selects screen-space detail under an explicit visible-point budget.
 - `activity_map.spatial` indexes projected track bounds, extends that index in place as new batches arrive, and returns only viewport-intersecting tracks.
 - `activity_map.qt_render` lazily retains requested Qt path levels and provides world transforms for batched drawing and cached backdrop geometry.
-- `activity_map.prepared_cache` stores versioned parsed-track and prepared-render snapshots under private local cache storage, keyed by source fingerprint and the geometry parameters that produced them, with atomic replacement and removal of superseded entries.
+- `activity_map.prepared_cache` stores versioned parsed-track and prepared-render snapshots under private local cache storage, keyed by source fingerprint, the parser tables, and the geometry parameters that produced them, with atomic replacement and removal of superseded entries.
 - `activity_map.tiles` chooses visible OpenStreetMap raster tiles, reads local cached tiles, and downloads missing tiles with a stable request identity and a shared download pace that respects the provider's usage policy.
 - `activity_map.settings` loads and atomically persists versioned user preferences with validation and safe fallback defaults.
 - `activity_map.widgets` owns the PyQt window, controls, canvas drawing, and user interaction.
@@ -158,7 +159,7 @@ sequenceDiagram
 - Documentation must build with `python scripts/build_docs.py`, which validates this document and bundles it with the [README](../README.md) and the other documents.
 - The full local pipeline must pass before each commit.
 - The same pipeline runs on GitHub Actions through `.github/workflows/local-pipeline.yml`, offscreen and with tile downloads disabled.
-- `.github/workflows/release.yml` publishes a tagged GitHub Release for every new version, but only after that same pipeline passes and the version is consistent across `VERSION`, `pyproject.toml`, and the package. Publication is resumable when tag creation succeeded but release creation did not: the existing tag is verified against the release commit and reused.
+- `.github/workflows/release.yml` publishes one tagged GitHub Release per push to `master` with a new version, but only after that same pipeline passes and the version is consistent across `VERSION`, `pyproject.toml`, and the package. Publication is resumable when tag creation succeeded but release creation did not: the existing tag is verified against the release commit and reused.
 - Major automated operations require a clean committed checkpoint verified by `scripts/agentPreflight.sh`.
 - Work packages remain isolated in reviewable commits with architecture and verification decisions recorded in commit history and documentation.
 - Any new user-facing workflow should include synthetic tests or an offscreen smoke check where practical.

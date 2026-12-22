@@ -27,7 +27,9 @@ source .venv/bin/activate
 python -m activity_map data/garmin
 ```
 
-![](media/currentState.png)
+![Activity map with synthetic tracks over OpenStreetMap](media/currentState.png)
+
+The tracks in this screenshot are synthetic.
 
 ## Project Information
 
@@ -37,14 +39,14 @@ python -m activity_map data/garmin
 
 **Note: project is generated with AI.**
 
-- Version: `0.0.117`
+- Version: `0.0.118`
 - Runtime: Python 3.14 (the version used for development, the local pipeline, and CI)
 
 ## Project Size
 
 <!-- project-metrics:start -->
 
-Measured for version `0.0.117` with `python scripts/project_metrics.py`.
+Measured for version `0.0.118` with `python scripts/project_metrics.py`.
 
 | Area | Files | Lines | Code lines | Classes | Functions |
 |---|---:|---:|---:|---:|---:|
@@ -198,9 +200,10 @@ are always included; `--start-year` and `--end-year` override the range. The
 current year's query ends on today's local date, including today; future months
 and future years are skipped, while historical years retain their full range. If the
 map is missing recent activities, check that a folder for the current year
-exists under `data/garmin/` and that its export completed - an interrupted run
-leaves `export-state.json` with a non-zero `pending` count and writes no
-`manifest.json`.
+exists under `data/garmin/` and that `status` in its `export-state.json` is
+`complete`. Any other value, together with `stopped_reason` and
+`failure_reasons`, says why the export has to be run again. A `manifest.json`
+may still exist from an earlier successful run.
 
 Before the first Garmin request the script prints the repository path, the
 Python version it activated, the output root, the pacing flags, the extra flags it
@@ -270,7 +273,7 @@ Controls:
 - Track Color: choose one shared color for all rendered activity tracks.
 - Track opacity: make individual routes lighter or stronger.
 - Show track names: draw each Garmin activity name near its rendered track.
-- Date range: limit the map to activities recorded in a period. Both fields take a date typed as `YYYY-MM-DD`, and the `Pick` button next to each opens a calendar that writes the same format back into the field. Leave a field empty for an open-ended range, fill neither to show everything, and use `Show all dates` to clear both. The line below the fields reports how many of the loaded tracks are in range. A date is applied when you press Enter or leave the field; unparseable text is reported, highlighted, and ignored rather than silently dropping tracks. While a range is active, activities whose export carries no timestamp cannot be placed in time and are hidden.
+- Date range: limit the map to activities recorded in a period. Both fields take a date typed as `YYYY-MM-DD`, and the `Pick` button next to each opens a calendar that writes the same format back into the field. Leave a field empty for an open-ended range, fill neither to show everything, and use `Show all dates` to clear both. The line below the fields reports how many of the loaded tracks are in range. A date is applied when you press Enter or leave the field; unparseable text is reported, highlighted, and ignored rather than silently dropping tracks. While a range is active, activities whose export carries no date cannot be placed in time and are hidden. An activity belongs to the local day on which it started, or to the UTC day when the export has no local start time.
 - Map opacity: make the OpenStreetMap base layer subtle or prominent.
 - OpenStreetMap layer: toggle the map base layer while keeping tracks visible.
 - Drag the map to pan, use the mouse wheel to zoom deeply around the cursor, and double-click the map to reset.
@@ -281,14 +284,14 @@ Controls:
 The app persists the last loaded directory, last run timestamp, track color,
 track-name visibility, track/map opacity, map-layer state, the active date
 range, and future preference fields in `~/.config/GarminActivityMap/settings.json`. Missing or corrupt files
-fall back to safe defaults. Set `ACTIVITY_MAP_SETTINGS_PATH` to use a different
+fall back to safe defaults, and the side panel shows why settings could not be read or saved. Set `ACTIVITY_MAP_SETTINGS_PATH` to use a different
 location.
 
 Map colors:
 
 The selected track color is used for all activity tracks.
 
-Supported Garmin export shapes include activity detail files with `geoPolylineDTO.polyline`, `activityDetailMetrics` coordinate metrics, and coordinate-like nested records. Coordinate aliases are matched as explicit latitude/longitude pairs, including separate start and end pairs. Exporter control files (`manifest.json` and `export-state.json`) are excluded from discovery and cache fingerprints. Files without usable coordinates are skipped and summarized in the app instead of stopping the load. When both detailed metric samples and summary polylines are present, the detailed samples are used as the single canonical geometry source rather than joining duplicate representations.
+Supported Garmin export shapes include activity detail files with `geoPolylineDTO.polyline`, `activityDetailMetrics` coordinate metrics, and coordinate-like nested records. Coordinate aliases are matched as explicit latitude/longitude pairs, including separate start and end pairs. Exporter control files (`manifest.json` and `export-state.json`) are excluded from discovery and cache fingerprints. Files that cannot be parsed or have no usable coordinates are skipped and summarized in the app instead of stopping the load. When both detailed metric samples and summary polylines are present, the detailed samples are used as the single canonical geometry source rather than joining duplicate representations.
 
 When timestamps are available, the loader validates their ordering and computes
 geodesic segment speeds. Activity-aware speed ceilings distinguish walking,
@@ -308,7 +311,7 @@ or `~/.cache/GarminActivityMap/prepared`) for faster repeat startup and substant
 less disk and serialization overhead. Cache entries are keyed by the resolved
 dataset path, the geometry parameters that produced the snapshot (level-of-detail
 tolerances, simplification tolerance, segment-split distance, minimum rendered
-points, and the speed threshold), plus every activity file's relative path, size,
+points), the parser tables and speed limits, plus every activity file's relative path, size,
 and modification time, and are written atomically with user-only permissions.
 Changing any of those parameters produces a new cache entry instead of silently
 reusing geometry prepared by an older build, and superseded entries for the same
@@ -339,8 +342,8 @@ The pipeline creates or reuses `.venv`, installs dependencies, checks formatting
 linting, strict typing, dead code, complexity, installed dependencies, package
 architecture, documentation, package builds, unit tests, coverage, and CLI/GUI
 smoke runs. It also loads, prepares, indexes, and renders 1,000 synthetic tracks
-with 300 points each, failing if the load-to-first-display time exceeds eight
-seconds. Coverage must remain at or above 95%. The pipeline finishes with an
+with 300 points each, failing if the load-to-first-display work exceeds eight
+seconds of CPU time, which stays comparable on a busy machine. Coverage must remain at or above 95%. The pipeline finishes with an
 aligned per-gate summary that shows PASS or FAIL plus a one-line detail for each
 gate (file counts, test totals, coverage percentage, built artifacts) and exits
 non-zero if any gate fails.
@@ -359,9 +362,9 @@ QT_QPA_PLATFORM=offscreen ACTIVITY_MAP_DISABLE_TILES=1 \
   --cov=activity_map.widgets --cov-report=term-missing --cov-fail-under=0
 ```
 
-Current result for that focused check: `29 passed`; `activity_map/widgets.py`
-reports 96% coverage. The total shown by that scoped command is lower because
-the project-wide coverage configuration still includes non-UI modules.
+The total shown by that scoped command is lower than the reported
+`activity_map/widgets.py` value because the project-wide coverage configuration
+still includes non-UI modules.
 
 ## Continuous Integration
 
@@ -395,11 +398,11 @@ git commit
 ```
 
 The detailed incremental-change, rollback, and traceability rules are in
-[documents/AGENTS.md](documents/AGENTS.md).
+[docs/AGENTS.md](docs/AGENTS.md).
 
 ## Architecture Documentation
 
-The C4-style architecture views live in [documents/architecture.md](documents/architecture.md). Build and validate the local documentation bundle with:
+The C4-style architecture views live in [docs/architecture.md](docs/architecture.md). Build and validate the local documentation bundle with:
 
 ```bash
 python scripts/build_docs.py
@@ -408,9 +411,11 @@ python scripts/build_docs.py
 Generated documentation output is written to ignored `build/docs/`.
 
 The detailed map runtime flow and the 2026-06-23 performance review are in
-[documents/data_flow.md](documents/data_flow.md) and
-[documents/speed_improvements20260623.md](documents/speed_improvements20260623.md).
-Reproduce the synthetic 1,000-track rendering benchmark with:
+[docs/data_flow.md](docs/data_flow.md) and
+[docs/speed_improvements20260623.md](docs/speed_improvements20260623.md).
+The benchmarks import the installed package. `./localPipeline.sh` installs it; with
+a manual setup, run `python -m pip install -e .` once. Reproduce the synthetic
+1,000-track rendering benchmark with:
 
 ```bash
 QT_QPA_PLATFORM=offscreen ACTIVITY_MAP_DISABLE_TILES=1 \
@@ -430,8 +435,15 @@ QT_QPA_PLATFORM=offscreen ACTIVITY_MAP_DISABLE_TILES=1 \
 Use `--loader-workers` and `--prepare-workers` to compare concurrency settings,
 `--use-prepared-cache` to report first-write and repeat-snapshot loading,
 `--require-prepared-cache-benefit` to enforce that the cache is worthwhile, or
-`--max-load-to-display-ms` to turn the cold measurement into a regression gate.
+`--max-load-to-display-ms` to turn the cold measurement (best CPU time per stage)
+into a regression gate.
 
 ## Privacy
+
+The app never uploads activities. With the OpenStreetMap layer enabled, which is
+the default, it requests the map tiles for the visible area from
+`tile.openstreetmap.org`, so that server sees your IP address and the area you look
+at. Clear the `OpenStreetMap layer` checkbox, or start with
+`ACTIVITY_MAP_DISABLE_TILES=1`, to stay completely offline.
 
 Garmin activity exports can contain names, locations, timestamps, device IDs, and route data. Keep generated files under ignored paths such as `data/` or `exports/`, and check `git status --short` before committing.

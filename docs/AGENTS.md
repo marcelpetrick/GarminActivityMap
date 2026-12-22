@@ -18,6 +18,9 @@
 - Never commit Garmin credentials, session files, activity exports, raw API responses, downloaded health data, or generated local caches.
 - Keep private runtime data under `data/`, `exports/`, or another ignored local-only path.
 - Treat map tracks and derived location datasets as private unless they are small synthetic test fixtures.
+- Use only synthetic tracks for screenshots and recordings. The clips under
+  `media/` that show real routes are an exception the author published on purpose;
+  do not add further ones without an explicit decision.
 - Use ignored `.env` only for non-secret local defaults such as `GARMIN_EMAIL`.
 - Never store Garmin passwords in files, environment variables, shell history, docs, tests, or commits; enter passwords manually when prompted.
 - Before committing, verify that staged files do not contain names, email addresses, exact home/work locations, access tokens, cookies, or activity payloads.
@@ -37,8 +40,8 @@
 - Every commit must pass `./localPipeline.sh`.
 - Keep `.github/workflows/local-pipeline.yml` running the same script, so the
   GitHub Actions badge and the local gate cannot drift apart.
-- Every commit bumps the patch version, and pushing to `master` publishes that
-  version as a tagged GitHub Release, so `VERSION`, `pyproject.toml`, and
+- Every commit bumps the patch version, and each push to `master` publishes its
+  newest version as one tagged GitHub Release that lists all pushed commits, so `VERSION`, `pyproject.toml`, and
   `activity_map.__version__` must always agree.
 - Unit tests must cover parser behavior, malformed input handling, coordinate projection, bounds calculation, and render preparation.
 - Add GUI smoke tests where practical without requiring private Garmin data.
@@ -59,7 +62,7 @@
 - Include a clear detail body for non-trivial commits, covering what changed and how it was verified.
 - Run the full local pipeline before every commit and fix failures before committing.
 - Commit each implementation step separately after the pipeline passes.
-- Do not mention the use of any assistant, automation tool, or model in commits, docs, comments, or release notes.
+- Do not mention the use of any assistant, automation tool, or model in commits, docs, comments, or release notes. The general disclosure in the README and the author's own posts under `media/` stay as they are.
 
 ## Major Automated Actions
 

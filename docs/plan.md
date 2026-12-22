@@ -1,16 +1,19 @@
 # PyQt Activity Map Plan
 
+This plan records how the application was built. Decisions that changed later are
+marked at the affected item; the [README](../README.md) describes the current state.
+
 ## Goal
 
 Build a local PyQt desktop application that loads ignored Garmin JSON exports from a selected directory, extracts GPS tracks, and renders them on an interactive world map. The user must be able to pan, zoom, and visually inspect activity tracks without exposing private activity data to the repository.
 
 ## Safety Principles
 
-- Never commit exported Garmin files, route payloads, generated caches, screenshots with real tracks, credentials, tokens, or local config.
+- Never commit exported Garmin files, route payloads, generated caches, screenshots with real tracks, credentials, tokens, or local config. The recordings under `media/` are the one exception, described in the [guidelines](AGENTS.md#privacy-rules).
 - Use synthetic activity fixtures for tests.
 - Treat all real coordinates as private.
 - Handle malformed, empty, or partial export files by skipping them and surfacing a readable summary.
-- Keep the app offline-first; no map tile downloads are required for the first runnable version.
+- Keep the app offline-first; no map tile downloads are required for the first runnable version. Later changed: item 9 added the OpenStreetMap layer.
 
 ## Architecture
 
@@ -33,7 +36,7 @@ The GUI renders tracks only; no heat aggregation or density overlay remains.
 - Provide responsive feedback while loading large directories: progress text, disabled reload while busy, and a clear skipped-file warning area.
 - Make pan and zoom feel direct: drag to pan, wheel to zoom around cursor, double-click or toolbar action to reset view.
 - Use anti-aliased track rendering and alpha blending so dense areas remain readable without hiding individual tracks.
-- Avoid real map tile downloads for the first version; draw an offline world backdrop and projection grid so private tracks are never sent to a remote map provider.
+- Avoid real map tile downloads for the first version (superseded by item 9); draw an offline world backdrop and projection grid so private tracks are never sent to a remote map provider.
 - Keep all colors, spacing, and visual constants centralized so the UI can be refined without touching parsing or map math.
 
 ## Work Items
@@ -75,7 +78,7 @@ The GUI renders tracks only; no heat aggregation or density overlay remains.
    - Ensure the run smoke check exercises both `python -m garmin_export --help` and a non-interactive app import/entrypoint check.
 
 7. Documentation [done]
-   - Update the [README](README.md) with GUI run instructions, privacy notes, supported Garmin export shapes, and troubleshooting.
+   - Update the [README](../README.md) with GUI run instructions, privacy notes, supported Garmin export shapes, and troubleshooting.
    - Document expected local directory structure under ignored `data/`.
    - Maintain C4-style architecture views and validate them in the local pipeline.
 
@@ -110,7 +113,7 @@ The GUI renders tracks only; no heat aggregation or density overlay remains.
     - Pace every Garmin request and retry 403, 429, 5xx, timeout, and network
       failures with bounded exponential backoff instead of hammering the service.
     - Later changed: HTTP 401/403 now stop the run immediately; see the
-      [README](README.md#export).
+      [README](../README.md#export).
     - Document a cautious 2026 export command.
 
 13. Track rendering clarity [done]
@@ -147,7 +150,7 @@ The GUI renders tracks only; no heat aggregation or density overlay remains.
       vertex budget instead of a fixed zoom threshold.
     - Transform a cached raster during active gestures and refine after input
       settles.
-    - Record measurements per phase in [documents/speed_improvements20260623.md](documents/speed_improvements20260623.md).
+    - Record measurements per phase in [speed_improvements20260623.md](speed_improvements20260623.md).
 
 18. Asynchronous loading and prepared caching [done]
     - Load and prepare tracks on a background executor and publish batches so
@@ -169,7 +172,7 @@ The GUI renders tracks only; no heat aggregation or density overlay remains.
     - Ship the GPLv3 text and declare the license in package metadata.
     - Require Python 3.12, matching what the Garmin client supports.
     - Run `./localPipeline.sh` in GitHub Actions on 3.12 and 3.14 and show the
-      status badge in the [README](README.md).
+      status badge in the [README](../README.md).
     - Later superseded: the project standardised on Python 3.14 only (314ff72).
     - Keep map tiles in the platform cache directory, write them atomically, and
       pace downloads to respect the OpenStreetMap usage policy.
@@ -183,7 +186,7 @@ The GUI renders tracks only; no heat aggregation or density overlay remains.
 22. Release automation and project reporting [done]
     - Publish every version from GitHub Actions with a git tag, release notes,
       and verified artifacts, gated by the full local pipeline.
-    - Report the size and shape of the project in the [README](README.md) from a script.
+    - Report the size and shape of the project in the [README](../README.md) from a script.
 
 ## Done Criteria
 
@@ -192,5 +195,5 @@ The GUI renders tracks only; no heat aggregation or density overlay remains.
 - The GUI runs with `python -m activity_map`.
 - The app can load a directory of Garmin JSON files and render tracks.
 - The map can render cached OpenStreetMap tiles as a base layer with tracks painted on top.
-- Private Garmin data remains ignored and unstaged.
+- Private Garmin data remains ignored and unstaged, apart from the published recordings under `media/`.
 - Each implementation step lands as a separate conventional commit with a patch version bump.

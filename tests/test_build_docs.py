@@ -22,11 +22,11 @@ def load_build_docs_module() -> ModuleType:
 def test_rewrite_links_flattens_links_to_bundled_documents(tmp_path: Path) -> None:
     build_docs = load_build_docs_module()
     readme = tmp_path / "README.md"
-    guide = tmp_path / "documents" / "guide.md"
+    guide = tmp_path / "docs" / "guide.md"
     bundled = {readme.resolve(), guide.resolve()}
 
     readme_text = build_docs.rewrite_links(
-        "See [guide](documents/guide.md#setup) and [plan](plan.md).",
+        "See [guide](docs/guide.md#setup) and [plan](plan.md).",
         readme,
         bundled,
     )

@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DOCUMENTS_DIR = ROOT / "documents"
+DOCUMENTS_DIR = ROOT / "docs"
 OUTPUT_DIR = ROOT / "build" / "docs"
 ARCHITECTURE_DOC = DOCUMENTS_DIR / "architecture.md"
 README = ROOT / "README.md"
