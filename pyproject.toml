@@ -1,6 +1,6 @@
 [project]
 name = "garmin-visualize-all-activities"
-version = "0.0.120"
+version = "0.0.121"
 description = "Local Garmin Connect activity exporter"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
@@ -79,3 +79,5 @@ also_copy = [
 ]
 pytest_add_cli_args = ["--no-cov", "-p", "no:cacheprovider"]
 process_isolation = "forkserver"
+# Endless loops also collect memory, so stop them well before the default of 15.
+timeout_multiplier = 5.0
