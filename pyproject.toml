@@ -1,20 +1,20 @@
 [project]
 name = "garmin-visualize-all-activities"
-version = "0.0.111"
+version = "0.0.112"
 description = "Local Garmin Connect activity exporter"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = [
-  "garminconnect==0.3.17",
-  "curl-cffi==0.16.3",
-  "PyQt6==6.11.0",
-  "PyQt6-Qt6==6.11.2",
-  "PyQt6-sip==13.13.0",
+  "garminconnect==0.3.22",
+  "curl-cffi==0.17.1",
+  "PyQt6==6.12.2",
+  "PyQt6-Qt6==6.12.1",
+  "PyQt6-sip==13.13.2",
 ]
 
 [build-system]
-requires = ["setuptools==84.0.0"]
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
@@ -23,13 +23,13 @@ include = ["activity_map*", "garmin_export*"]
 [project.optional-dependencies]
 dev = [
   "build==1.6.1",
-  "coverage==7.16.2",
-  "mypy==2.4.0",
+  "coverage==7.18.0",
+  "mypy==2.5.0",
   "pytest-cov==7.1.0",
   "pytest-qt==4.5.0",
-  "pytest==9.1.1",
+  "pytest==9.2.0",
   "radon==6.0.1",
-  "ruff==0.16.10",
+  "ruff==0.17.8",
   "vulture==2.16",
 ]
 

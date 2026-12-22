@@ -15,7 +15,12 @@ from typing import Any, Protocol, TypeVar, cast
 
 from .authentication import stop_on_auth_block
 from .estimates import DownloadEstimate, expected_request_wait
-from .request_errors import ExportStopped, retry_after_seconds, status_code
+from .request_errors import (
+    AUTH_BLOCK_STATUSES,
+    ExportStopped,
+    retry_after_seconds,
+    status_code,
+)
 
 DEFAULT_OUTPUT_DIR = Path("data/garmin/activities")
 DEFAULT_PAGE_SIZE = 100
@@ -131,7 +136,7 @@ class RequestExecutor:
             except Exception as exc:
                 self._last_request_at = monotonic_seconds()
                 status = status_code(exc)
-                if status in {401, 403} or (
+                if status in {401, 403, 427} or (
                     status == 429 and attempt >= self.config.max_retries
                 ):
                     self._stopped = ExportStopped(
@@ -326,7 +331,7 @@ def default_tokenstore() -> str:
 
 def build_client(*, prompt_credentials: bool = True) -> GarminClient:
     try:
-        from garminconnect import Garmin  # type: ignore[import-untyped]
+        from garminconnect import Garmin
     except ImportError as exc:
         raise SystemExit(
             "Missing dependency: run `python -m pip install -r requirements.txt`."
@@ -367,7 +372,7 @@ def login_with_stop(client: GarminClient, tokenstore: str | None) -> None:
             client.login(tokenstore)
     except Exception as exc:
         status = status_code(exc)
-        if status in {403, 429}:
+        if status in AUTH_BLOCK_STATUSES:
             raise ExportStopped(
                 f"Stopped login after HTTP {status}; try again later."
             ) from exc

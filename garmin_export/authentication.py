@@ -17,7 +17,7 @@ from functools import wraps
 from threading import RLock
 from typing import Any
 
-from .request_errors import ExportStopped
+from .request_errors import AUTH_BLOCK_STATUSES, ExportStopped
 
 _AUTHENTICATING: ContextVar[bool] = ContextVar("garmin_authenticating", default=False)
 _TRANSPORT_LOCK = RLock()
@@ -30,7 +30,7 @@ class _AuthenticationBlocked(BaseException):
 
 def check_auth_response(response: Any) -> None:
     status = response.status_code
-    if status in {403, 429}:
+    if status in AUTH_BLOCK_STATUSES:
         raise _AuthenticationBlocked(status)
     # Garmin can report rate limits in an otherwise successful JSON response.
     try:
@@ -38,8 +38,9 @@ def check_auth_response(response: Any) -> None:
     except ValueError:
         return
     error = payload.get("error") if isinstance(payload, dict) else None
-    if isinstance(error, dict) and str(error.get("status-code")) in {"403", "429"}:
-        raise _AuthenticationBlocked(int(error["status-code"]))
+    reported = str(error.get("status-code")) if isinstance(error, dict) else ""
+    if reported.isdecimal() and int(reported) in AUTH_BLOCK_STATUSES:
+        raise _AuthenticationBlocked(int(reported))
 
 
 @contextmanager

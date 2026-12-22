@@ -6,6 +6,10 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 
+# Statuses Garmin and its CDN use to refuse a client: forbidden, rate limited and
+# the non-standard 427 that the sign-in pages return alongside 429.
+AUTH_BLOCK_STATUSES = frozenset({403, 427, 429})
+
 
 class ExportStopped(RuntimeError):
     """The current run must stop making requests to Garmin."""
@@ -32,7 +36,7 @@ def status_code(exc: BaseException) -> int | None:
             return 429
         if name == "GarminConnectAuthenticationError":
             return 401
-        match = re.search(r"\b(401|403|429|5\d\d)\b", str(error))
+        match = re.search(r"\b(401|403|427|429|5\d\d)\b", str(error))
         if match:
             return int(match.group(1))
         if "too many requests" in str(error).lower():

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-import garminconnect  # type: ignore[import-untyped]
+import garminconnect
 import pytest
 from pytest import MonkeyPatch
 
@@ -86,7 +86,7 @@ def test_login_persists_session_and_next_run_needs_no_credentials(
     assert logins == [("offline@example.invalid", "typed-password")]
 
 
-@pytest.mark.parametrize("status", [403, 429, 503])
+@pytest.mark.parametrize("status", [403, 427, 429, 503])
 def test_failed_session_request_does_not_trigger_credential_login(
     monkeypatch: MonkeyPatch, status: int
 ) -> None:
@@ -103,7 +103,7 @@ def test_failed_session_request_does_not_trigger_credential_login(
     monkeypatch.setattr(garminconnect.Garmin, "login", denied)
     monkeypatch.setattr(getpass, "getpass", unexpected_prompt)
     monkeypatch.setattr("builtins.input", unexpected_prompt)
-    expected = ExportStopped if status in {403, 429} else HttpFailure
+    expected = ExportStopped if status in {403, 427, 429} else HttpFailure
     with pytest.raises(expected):
         cli.authenticate_client("unused")
     assert calls == 1

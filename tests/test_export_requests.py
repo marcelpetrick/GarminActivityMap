@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pytest import MonkeyPatch
@@ -44,7 +44,8 @@ def clock(monkeypatch: MonkeyPatch) -> list[float]:
 def test_retry_budget_counts_actual_transport_attempts(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    import garminconnect  # type: ignore[import-untyped]
+    import garminconnect
+    import requests
 
     monkeypatch.setenv("GARMIN_EMAIL", "offline@example.invalid")
     monkeypatch.setattr(getpass, "getpass", lambda prompt: "offline-password")
@@ -54,7 +55,7 @@ def test_retry_budget_counts_actual_transport_attempts(
     def unavailable(path: str) -> None:
         nonlocal calls
         calls += 1
-        raise garminconnect.requests.ConnectionError("network unavailable")
+        raise requests.ConnectionError("network unavailable")
 
     monkeypatch.setattr(client.client, "connectapi", unavailable)  # type: ignore[attr-defined]
     monkeypatch.setattr(cli, "sleep_seconds", lambda delay: None)
@@ -206,7 +207,7 @@ def test_request_spacing_is_preserved_between_years(
 
 
 def test_date_pages_are_paced_and_retry_only_the_failed_page(
-    tmp_path: Path, clock: list[float]
+    tmp_path: Path, monkeypatch: MonkeyPatch, clock: list[float]
 ) -> None:
     import garminconnect
 
@@ -228,7 +229,7 @@ def test_date_pages_are_paced_and_retry_only_the_failed_page(
             [{"activityId": offset + i + 1} for i in range(20)] if offset < 40 else []
         )
 
-    client.client.connectapi = transport
+    monkeypatch.setattr(client.client, "connectapi", transport)
     config = replace(
         dated_config(tmp_path),
         page_size=100,
@@ -236,7 +237,7 @@ def test_date_pages_are_paced_and_retry_only_the_failed_page(
         activity_type="running",
         request_interval_seconds=1,
     )
-    rows = cli.collect_activities_by_date(client, config)
+    rows = cli.collect_activities_by_date(cast(cli.GarminClient, client), config)
     assert [row["activityId"] for row in rows] == list(range(1, 41))
     assert calls == [(0, 0), (20, 1), (20, 3), (40, 4)]
 

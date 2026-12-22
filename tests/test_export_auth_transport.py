@@ -5,7 +5,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-import garminconnect  # type: ignore[import-untyped]
+import garminconnect
 import pytest
 from curl_cffi import requests as cffi_requests
 from pytest import MonkeyPatch
@@ -18,6 +18,7 @@ from garmin_export.request_errors import ExportStopped
 PROFILE = {"displayName": "offline", "fullName": "Offline Test"}
 LOGIN = {"responseStatus": {"type": "SUCCESSFUL"}, "serviceTicketId": "ST-offline"}
 TOKEN = {"access_token": "offline-token", "refresh_token": "offline-refresh"}
+SIGN_IN_PAGE = (200, "<html>sign in</html>")
 SETTINGS = {"userData": {"measurementSystem": "metric"}}
 
 
@@ -34,6 +35,8 @@ class OfflineHTTP:
         def request(_session: Any, method: str, url: str, **_kwargs: Any) -> Response:
             return self.reply(method, url)
 
+        # The SDK imitates human typing speed between page load and submit.
+        monkeypatch.setattr("garminconnect.client.sso.time.sleep", lambda _delay: None)
         monkeypatch.setattr(Session, "send", send)
         monkeypatch.setattr(cffi_requests.Session, "request", request)
 
@@ -63,7 +66,9 @@ def offline_client(monkeypatch: MonkeyPatch) -> Any:
     "status,payload",
     [
         (403, {}),
+        (427, {}),
         (429, {}),
+        (200, {"error": {"status-code": "427"}}),
         (200, {"error": {"status-code": "429"}}),
         (200, {"error": {"status-code": 403}}),
     ],
@@ -72,12 +77,25 @@ def test_first_login_block_stops_all_fingerprints_and_strategies(
     monkeypatch: MonkeyPatch, cffi: bool, status: int, payload: Any
 ) -> None:
     monkeypatch.setattr(garminconnect.client, "HAS_CFFI", cffi)
-    http = OfflineHTTP(monkeypatch, [(status, payload)])
+    http = OfflineHTTP(monkeypatch, [SIGN_IN_PAGE, (status, payload)])
     client = offline_client(monkeypatch)
     with pytest.raises(ExportStopped, match="Stopped login after HTTP"):
         cli.login_with_stop(client, None)
-    assert len(http.calls) == 1
-    assert http.calls[0][1].split("?", 1)[0].endswith("/mobile/api/login")
+    assert [method for method, _url in http.calls] == ["GET", "POST"]
+    assert http.calls[1][1].split("?", 1)[0].endswith("/mobile/api/login")
+
+
+@pytest.mark.parametrize("cffi", [False, True])
+@pytest.mark.parametrize("status", [403, 427, 429])
+def test_blocked_mobile_sign_in_page_stops_before_credentials_are_sent(
+    monkeypatch: MonkeyPatch, cffi: bool, status: int
+) -> None:
+    monkeypatch.setattr(garminconnect.client, "HAS_CFFI", cffi)
+    http = OfflineHTTP(monkeypatch, [(status, "<html>blocked</html>")])
+    client = offline_client(monkeypatch)
+    with pytest.raises(ExportStopped, match=f"HTTP {status}"):
+        cli.login_with_stop(client, None)
+    assert [method for method, _url in http.calls] == ["GET"]
 
 
 @pytest.mark.parametrize("status", [403, 429])
@@ -88,9 +106,9 @@ def test_blocks_inside_nested_sdk_authentication_stop_before_next_request(
     monkeypatch: MonkeyPatch, status: int, phase: str
 ) -> None:
     scripts: dict[str, list[tuple[int, Any]]] = {
-        "mfa": [(200, {"responseStatus": {"type": "MFA_REQUIRED"}})],
-        "exchange": [(200, LOGIN)],
-        "verification": [(200, LOGIN), (200, TOKEN)],
+        "mfa": [SIGN_IN_PAGE, (200, {"responseStatus": {"type": "MFA_REQUIRED"}})],
+        "exchange": [SIGN_IN_PAGE, (200, LOGIN)],
+        "verification": [SIGN_IN_PAGE, (200, LOGIN), (200, TOKEN)],
         "profile": [],
         "settings": [(200, PROFILE)],
         "refresh": [],
@@ -186,12 +204,16 @@ def test_invalid_credentials_keep_original_authentication_error(
     monkeypatch: MonkeyPatch,
 ) -> None:
     http = OfflineHTTP(
-        monkeypatch, [(401, {"responseStatus": {"type": "INVALID_USERNAME_PASSWORD"}})]
+        monkeypatch,
+        [
+            SIGN_IN_PAGE,
+            (401, {"responseStatus": {"type": "INVALID_USERNAME_PASSWORD"}}),
+        ],
     )
     client = offline_client(monkeypatch)
     with pytest.raises(garminconnect.GarminConnectAuthenticationError):
         cli.login_with_stop(client, None)
-    assert len(http.calls) == 1
+    assert len(http.calls) == 2
 
 
 @pytest.mark.parametrize("exception", [RuntimeError, KeyboardInterrupt])
