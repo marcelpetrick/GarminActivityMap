@@ -176,7 +176,7 @@ performance_check() {
   if ! python benchmarks/benchmark_loading.py \
     --tracks 1000 \
     --points-per-track 300 \
-    --samples 1 \
+    --samples 3 \
     --use-prepared-cache \
     --require-prepared-cache-benefit \
     --max-load-to-display-ms 8000 2>&1 | tee "$log"; then
@@ -185,11 +185,11 @@ performance_check() {
   fi
   local total
   total="$(
-    grep 'Load to first display' "$log" |
-      sed -E 's/.*\*\*([0-9.]+ ms)\*\*.*/\1/' |
+    grep 'best CPU time' "$log" |
+      sed -E 's/.*\| ([0-9.]+ ms) \|$/\1/' |
       tail -n 1
   )"
-  STEP_DETAIL="${total:-completed} for 1,000 tracks (limit 8,000 ms)"
+  STEP_DETAIL="${total:-completed} CPU for 1,000 tracks (limit 8,000 ms)"
 }
 
 run_smoke() {
