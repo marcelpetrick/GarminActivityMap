@@ -403,8 +403,10 @@ class MapCanvas(QWidget):
     def begin_gesture(self) -> None:
         if self._gesture_pixmap is not None:
             return
+        # Rendering delivers pending resize events, which end a running gesture.
+        pixmap = self.render_to_pixmap()
         self._gesture_viewport = self.viewport
-        self._gesture_pixmap = self.render_to_pixmap()
+        self._gesture_pixmap = pixmap
 
     def finish_gesture(self) -> None:
         self._gesture_timer.stop()

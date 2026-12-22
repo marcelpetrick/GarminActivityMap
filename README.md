@@ -3,7 +3,10 @@
 [![Local Pipeline](https://github.com/marcelpetrick/GarminActivityMap/actions/workflows/local-pipeline.yml/badge.svg?branch=master)](https://github.com/marcelpetrick/GarminActivityMap/actions/workflows/local-pipeline.yml)
 [![Release](https://github.com/marcelpetrick/GarminActivityMap/actions/workflows/release.yml/badge.svg?branch=master)](https://github.com/marcelpetrick/GarminActivityMap/releases)
 [![Python](https://img.shields.io/badge/python-3.14-blue)](https://www.python.org/)
-[![Coverage](https://img.shields.io/badge/coverage-%E2%89%A595%25-brightgreen)](localPipeline.sh)
+[![Latest release](https://img.shields.io/github/v/release/marcelpetrick/GarminActivityMap)](https://github.com/marcelpetrick/GarminActivityMap/releases/latest)
+[![Line coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fgithub.com%2Fmarcelpetrick%2FGarminActivityMap%2Freleases%2Flatest%2Fdownload%2Fbadge-line-coverage.json)](https://github.com/marcelpetrick/GarminActivityMap/releases/latest)
+[![Branch coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fgithub.com%2Fmarcelpetrick%2FGarminActivityMap%2Freleases%2Flatest%2Fdownload%2Fbadge-branch-coverage.json)](https://github.com/marcelpetrick/GarminActivityMap/releases/latest)
+[![Mutation score](https://img.shields.io/endpoint?url=https%3A%2F%2Fgithub.com%2Fmarcelpetrick%2FGarminActivityMap%2Freleases%2Flatest%2Fdownload%2Fbadge-mutation-score.json)](https://github.com/marcelpetrick/GarminActivityMap/releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 
 A private-first archive tool for turning a Garmin Connect account into a local, reusable activity dataset. It pulls activity summaries and detail payloads into JSON files so future analysis, dashboards, and visualizations can work from your own disk instead of repeatedly touching the Garmin service.
@@ -39,29 +42,30 @@ The tracks in this screenshot are synthetic.
 
 **Note: project is generated with AI.**
 
-- Version: `0.0.118`
+- Version: `0.0.119`
 - Runtime: Python 3.14 (the version used for development, the local pipeline, and CI)
 
 ## Project Size
 
 <!-- project-metrics:start -->
 
-Measured for version `0.0.118` with `python scripts/project_metrics.py`.
+Measured for version `0.0.119` with `python scripts/project_metrics.py`.
 
 | Area | Files | Lines | Code lines | Classes | Functions |
 |---|---:|---:|---:|---:|---:|
-| Application (activity_map) | 18 | 4,057 | 3,508 | 30 | 258 |
+| Application (activity_map) | 18 | 4,059 | 3,509 | 30 | 258 |
 | Exporter (garmin_export) | 7 | 1,552 | 1,346 | 11 | 75 |
-| Tests | 32 | 6,170 | 5,005 | 23 | 374 |
+| Tests | 51 | 13,251 | 10,583 | 48 | 871 |
 | Benchmarks | 2 | 539 | 469 | 2 | 20 |
-| Tooling scripts | 4 | 626 | 529 | 2 | 38 |
-| **Total** | **63** | **12,944** | **10,857** | **68** | **765** |
+| Tooling scripts | 4 | 627 | 530 | 2 | 38 |
+| **Total** | **82** | **20,028** | **16,437** | **93** | **1262** |
 
 | Property | Value |
 |---|---|
-| Test functions | 252 |
-| Test cases collected by pytest | 360 |
-| Coverage threshold | 95% enforced by the pipeline |
+| Test functions | 579 |
+| Test cases collected by pytest | 1149 |
+| Coverage threshold | 99% of lines and 99% of branches, each enforced |
+| Mutation score threshold | 80% enforced before every release |
 | Quality gates | 12 in `localPipeline.sh` |
 | Runtime dependencies | 5, all pinned exactly |
 | Development dependencies | 10, all pinned exactly |
@@ -73,7 +77,7 @@ Largest modules:
 
 | Module | Lines |
 |---|---:|
-| `activity_map/widgets.py` | 1,351 |
+| `activity_map/widgets.py` | 1,353 |
 | `garmin_export/cli.py` | 1,045 |
 | `activity_map/loader.py` | 676 |
 | `activity_map/prepared_cache.py` | 427 |
@@ -343,7 +347,7 @@ linting, strict typing, dead code, complexity, installed dependencies, package
 architecture, documentation, package builds, unit tests, coverage, and CLI/GUI
 smoke runs. It also loads, prepares, indexes, and renders 1,000 synthetic tracks
 with 300 points each, failing if the load-to-first-display work exceeds eight
-seconds of CPU time, which stays comparable on a busy machine. Coverage must remain at or above 95%. The pipeline finishes with an
+seconds of CPU time, which stays comparable on a busy machine. Line coverage and branch coverage must each remain at or above 99%. The pipeline finishes with an
 aligned per-gate summary that shows PASS or FAIL plus a one-line detail for each
 gate (file counts, test totals, coverage percentage, built artifacts) and exits
 non-zero if any gate fails.
@@ -366,6 +370,20 @@ The total shown by that scoped command is lower than the reported
 `activity_map/widgets.py` value because the project-wide coverage configuration
 still includes non-UI modules.
 
+### Mutation tests
+
+Coverage shows which code runs, not whether a test would notice a mistake.
+Therefore mutmut changes one detail at a time in both packages, and at least 80%
+of these mutants must make a test fail:
+
+```bash
+./scripts/runMutationTests.sh                      # everything, then the gate
+./scripts/runMutationTests.sh "activity_map.geo*"  # one module only
+```
+
+A full run takes long on a desktop machine. Survivors, untested mutants, timeouts,
+and crashes all count against the score; nothing is excluded.
+
 ## Continuous Integration
 
 `.github/workflows/local-pipeline.yml` runs the same `./localPipeline.sh` on
@@ -383,9 +401,11 @@ badge stays grey until the workflow has completed a run on `master`, and GitHub
 caches badge images for a short while, so it can lag a minute behind a finished
 run.
 
-The release workflow validates the shared version, reruns the pipeline, creates
-an annotated tag, and publishes packages, documentation, metrics, and checksums
-as a public GitHub Release. If publication fails after the tag was pushed, a
+For every push to `master`, the release workflow runs the mutation tests in
+parallel parts, enforces their combined score, validates the shared version, reruns
+the pipeline, creates an annotated tag, and publishes packages, documentation,
+metrics, and checksums as a public GitHub Release. The measured coverage and
+mutation score are part of that release and feed the badges at the top of this file. If publication fails after the tag was pushed, a
 rerun verifies and reuses that tag instead of permanently skipping the release.
 
 Before a major automated operation, create a verified checkpoint and confirm

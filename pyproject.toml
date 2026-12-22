@@ -1,6 +1,6 @@
 [project]
 name = "garmin-visualize-all-activities"
-version = "0.0.118"
+version = "0.0.119"
 description = "Local Garmin Connect activity exporter"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
@@ -39,12 +39,13 @@ testpaths = ["tests"]
 addopts = [
   "--cov=activity_map",
   "--cov=garmin_export",
+  "--cov-branch",
   "--cov-report=term-missing",
-  "--cov-fail-under=95",
+  "--cov-fail-under=99",
 ]
 
 [tool.coverage.run]
-omit = ["activity_map/__main__.py", "garmin_export/__main__.py"]
+branch = true
 
 [tool.ruff]
 target-version = "py314"
