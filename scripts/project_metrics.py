@@ -145,7 +145,8 @@ def render(collect: bool) -> str:
         lines.append(f"| Test cases collected by pytest | {cases} |")
     lines.extend(
         [
-            "| Coverage threshold | 95% enforced by the pipeline |",
+            "| Coverage threshold | 99% of lines and 99% of branches, each enforced |",
+            "| Mutation score threshold | 80% enforced before every release |",
             f"| Quality gates | {pipeline_gate_count()} in `localPipeline.sh` |",
             f"| Runtime dependencies | {runtime}, all pinned exactly |",
             f"| Development dependencies | {dev}, all pinned exactly |",

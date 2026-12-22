@@ -6,11 +6,12 @@
 - Run the activity map GUI: `python -m activity_map data/garmin/activities`
 - Run the GUI smoke check: `QT_QPA_PLATFORM=offscreen python -m activity_map --smoke-test`
 - Install runtime dependencies: `python -m pip install -r requirements.txt`
-- Run tests with coverage: `python -m pytest` (the `pyproject.toml` options add `--cov` and enforce `--cov-fail-under=95`)
+- Run tests with coverage: `python -m pytest` (the `pyproject.toml` options measure lines and branches and enforce a combined 99%)
 - Run linting: `python -m ruff check .`
 - Run static analysis: `python -m mypy activity_map garmin_export tests benchmarks`
 - Build documentation: `python scripts/build_docs.py`
 - Run the full local pipeline: `./localPipeline.sh`
+- Run the mutation tests: `./scripts/runMutationTests.sh`, or pass patterns such as `"activity_map.geo*"` for a part
 - Check repository status before every commit: `git status --short`
 
 ## Privacy Rules
@@ -47,8 +48,9 @@
 - Add GUI smoke tests where practical without requiring private Garmin data.
 - Keep the pipeline's run step non-interactive: CLI help plus GUI offscreen smoke only.
 - Keep the C4-style [architecture documentation](architecture.md) valid through the documentation build step.
-- Maintain coverage at or above 95%; do not exclude testable application code
-  merely to satisfy the threshold.
+- Maintain line and branch coverage at or above 99% each, and a mutation score
+  of at least 80%. `scripts/quality_gate.py` enforces them separately; do not
+  exclude testable application code merely to satisfy a threshold.
 
 ## Versioning
 

@@ -157,14 +157,10 @@ coverage_check() {
   activate_venv || return 1
   local log="$tmp_dir/coverage.log"
   local status=0
-  python -m coverage report --fail-under=95 2>&1 | tee "$log" || status=1
-  local total
-  total="$(awk '$1 == "TOTAL" { print $NF }' "$log")"
-  if [ "$status" -eq 0 ]; then
-    STEP_DETAIL="${total:-unknown} (threshold 95%)"
-  else
-    STEP_DETAIL="${total:-unknown} is below the 95% threshold"
-  fi
+  python -m coverage json -q -o build/coverage.json || return 1
+  python scripts/quality_gate.py --badge-dir build/badges \
+    coverage build/coverage.json 2>&1 | tee "$log" || status=1
+  STEP_DETAIL="$(sed -E 's/ \(.*//' "$log" | paste -sd ',' | sed 's/,/, /g') (threshold 99%)"
   return "$status"
 }
 

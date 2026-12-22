@@ -1,0 +1,111 @@
+name: Mutation Tests
+
+# Called by the release workflow for every push to master.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutate:
+    name: Mutate ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        # The gate fails on unchecked mutants, so a new module cannot be missed.
+        include:
+          - shard: window
+            modules: activity_map.widgets*
+          - shard: core
+            modules: >-
+              activity_map.loader* activity_map.geo* activity_map.render*
+          - shard: support
+            modules: >-
+              activity_map.app* activity_map.dates* activity_map.filters*
+              activity_map.loading* activity_map.lod* activity_map.prepared_cache*
+              activity_map.qt_render* activity_map.replay* activity_map.settings*
+              activity_map.spatial* activity_map.tiles*
+          - shard: exporter
+            modules: garmin_export.*
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libegl1 \
+            libgl1 \
+            libxcb-cursor0 \
+            libxcb-icccm4 \
+            libxcb-image0 \
+            libxcb-keysyms1 \
+            libxcb-randr0 \
+            libxcb-render-util0 \
+            libxcb-shape0 \
+            libxkbcommon-x11-0
+
+      - name: Install the project
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -e ".[dev]"
+
+      - name: Run the mutation tests
+        env:
+          MODULES: ${{ matrix.modules }}
+        run: |
+          set -f -o pipefail
+          # shellcheck disable=SC2086
+          ./scripts/runMutationTests.sh ${MODULES} | tail -c 2000
+
+      - name: Upload the results
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mutation-shard-${{ matrix.shard }}
+          path: mutants/**/*.meta
+          if-no-files-found: error
+
+  gate:
+    name: Enforce the mutation score
+    needs: mutate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Download the results
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: mutation-shard-*
+          path: shards
+
+      - name: Check the score
+        run: |
+          set -o pipefail
+          python scripts/quality_gate.py --badge-dir badges mutation shards/* |
+            tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload the badge data
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mutation-badge
+          path: badges/*.json
+          if-no-files-found: error

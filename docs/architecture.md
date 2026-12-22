@@ -43,7 +43,7 @@ flowchart TB
 - Exporter CLI: `garmin_export`, responsible for Garmin login, paced and retried activity requests, resumable progress checkpoints, detail retrieval, and atomic JSON writing.
 - PyQt desktop GUI: `activity_map`, responsible for loading exports, parsing GPS tracks, projecting coordinates, and rendering the interactive map.
 - Documentation build: `scripts/build_docs.py`, responsible for validating required C4 sections and producing a local documentation bundle.
-- Quality pipeline: `localPipeline.sh`, responsible for bootstrap, formatting, linting, type/dead-code/complexity/dependency analysis, architecture enforcement, docs and package builds, tests, coverage, and smoke runs.
+- Quality pipeline: `localPipeline.sh`, responsible for bootstrap, formatting, linting, type/dead-code/complexity/dependency analysis, architecture enforcement, docs and package builds, tests, line and branch coverage, and smoke runs. `.github/workflows/mutation.yml` adds the mutation score.
 
 ## Level 3: Component View
 
@@ -159,7 +159,7 @@ sequenceDiagram
 - Documentation must build with `python scripts/build_docs.py`, which validates this document and bundles it with the [README](../README.md) and the other documents.
 - The full local pipeline must pass before each commit.
 - The same pipeline runs on GitHub Actions through `.github/workflows/local-pipeline.yml`, offscreen and with tile downloads disabled.
-- `.github/workflows/release.yml` publishes one tagged GitHub Release per push to `master` with a new version, but only after that same pipeline passes and the version is consistent across `VERSION`, `pyproject.toml`, and the package. Publication is resumable when tag creation succeeded but release creation did not: the existing tag is verified against the release commit and reused.
+- `.github/workflows/release.yml` publishes one tagged GitHub Release per push to `master` with a new version, but only after that same pipeline and the sharded mutation tests pass and the version is consistent across `VERSION`, `pyproject.toml`, and the package. Publication is resumable when tag creation succeeded but release creation did not: the existing tag is verified against the release commit and reused.
 - Major automated operations require a clean committed checkpoint verified by `scripts/agentPreflight.sh`.
 - Work packages remain isolated in reviewable commits with architecture and verification decisions recorded in commit history and documentation.
 - Any new user-facing workflow should include synthetic tests or an offscreen smoke check where practical.
