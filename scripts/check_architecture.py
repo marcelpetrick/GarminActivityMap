@@ -50,6 +50,8 @@ def local_imports(path: Path) -> set[str]:
             imported = resolve_import_from(package, module, node)
             if imported is not None and imported.split(".", 1)[0] in PACKAGES:
                 imports.add(imported)
+                # "from . import widgets" names the module only in its alias.
+                imports.update(f"{imported}.{alias.name}" for alias in node.names)
     return imports
 
 

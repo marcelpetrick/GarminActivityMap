@@ -16,6 +16,8 @@ concurrency:
 jobs:
   release:
     name: Verify, tag and publish
+    # A manual run on another branch must not publish unmerged code.
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -99,6 +101,9 @@ jobs:
         if: env.ALREADY_RELEASED == 'false'
         run: |
           set -euo pipefail
+          # Every push publishes once, so cover all commits since the last release.
+          PREVIOUS_TAG="$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_SHA}^" 2>/dev/null || true)"
+          CHANGES="${PREVIOUS_TAG:+${PREVIOUS_TAG}..}${GITHUB_SHA}"
           BUILT_AT="$(date --utc +'%Y-%m-%dT%H:%M:%SZ')"
           {
             printf '## Garmin Activity Map %s\n\n' "${TAG}"
@@ -112,8 +117,11 @@ jobs:
             printf '| License | GPL-3.0-or-later |\n\n'
             printf 'Published only after `./localPipeline.sh` passed every gate on this commit: formatting, lint, strict typing, dead code, complexity, dependency and architecture checks, documentation build, package build, tests, coverage, the load-to-first-display budget, and the CLI/GUI smoke runs.\n\n'
             printf '### Changes in this release\n\n'
-            git log -1 --pretty=format:'%s%n%n%b' "${GITHUB_SHA}"
-            printf '\n\n### Assets\n\n'
+            if [[ -n "${PREVIOUS_TAG}" ]]; then
+              printf 'All commits since `%s`, oldest first:\n\n' "${PREVIOUS_TAG}"
+            fi
+            git log --reverse --no-merges --pretty=tformat:'- %s (`%h`)' "${CHANGES}"
+            printf '\n### Assets\n\n'
             printf '| Asset | Contents |\n|---|---|\n'
             printf '| `garmin_visualize_all_activities-%s-py3-none-any.whl` | Installable wheel |\n' "${VERSION}"
             printf '| `garmin_visualize_all_activities-%s.tar.gz` | Source distribution |\n' "${VERSION}"
