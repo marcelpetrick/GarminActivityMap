@@ -17,3 +17,4 @@ exports/
 *.session
 session.json
 garmin_tokens.json
+mutants/

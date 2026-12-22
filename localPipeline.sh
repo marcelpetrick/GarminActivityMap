@@ -78,7 +78,7 @@ formatting() {
 
 lint() {
   activate_venv || return 1
-  bash -n localPipeline.sh exportGarminYears.sh scripts/agentPreflight.sh || return 1
+  bash -n localPipeline.sh quickRun.sh exportGarminYears.sh scripts/*.sh || return 1
   local log="$tmp_dir/lint.log"
   if ! python -m ruff check . 2>&1 | tee "$log"; then
     STEP_DETAIL="$(grep -cE '^[^ ]+:[0-9]+:[0-9]+:' "$log" || true) violations"

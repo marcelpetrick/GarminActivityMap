@@ -719,9 +719,9 @@ class MainWindow(QMainWindow):
         self.settings_label.setWordWrap(True)
 
         self.choose_button = QPushButton("Open Directory")
-        self.choose_button.clicked.connect(self.choose_directory)
+        connect_click(self.choose_button, self.choose_directory)
         self.reset_button = QPushButton("Reset View")
-        self.reset_button.clicked.connect(self.canvas.reset_view)
+        connect_click(self.reset_button, self.canvas.reset_view)
 
         self.opacity_slider = QSlider(Qt.Orientation.Horizontal)
         self.opacity_slider.setObjectName("trackOpacitySlider")
@@ -740,10 +740,10 @@ class MainWindow(QMainWindow):
         self.end_date_field.setText(self.settings.date_filter_end or "")
         self.start_date_field.editingFinished.connect(self.apply_date_filter)
         self.end_date_field.editingFinished.connect(self.apply_date_filter)
-        self.start_date_button.clicked.connect(self.pick_start_date)
-        self.end_date_button.clicked.connect(self.pick_end_date)
+        connect_click(self.start_date_button, self.pick_start_date)
+        connect_click(self.end_date_button, self.pick_end_date)
         self.replay_button = QPushButton("Replay over time")
-        self.replay_button.clicked.connect(self.toggle_replay)
+        connect_click(self.replay_button, self.toggle_replay)
         self.replay_label = QLabel("")
         self.replay_label.setObjectName("legendLabel")
         self.replay_label.setWordWrap(True)
@@ -754,7 +754,7 @@ class MainWindow(QMainWindow):
         self._replay_elapsed_milliseconds = 0
 
         self.clear_dates_button = QPushButton("Show all dates")
-        self.clear_dates_button.clicked.connect(self.clear_date_filter)
+        connect_click(self.clear_dates_button, self.clear_date_filter)
         self.date_filter_label = QLabel("")
         self.date_filter_label.setObjectName("legendLabel")
         self.date_filter_label.setWordWrap(True)
@@ -762,7 +762,7 @@ class MainWindow(QMainWindow):
         self._active_calendar_widget: QCalendarWidget | None = None
 
         self.track_color_button = QPushButton("Track Color")
-        self.track_color_button.clicked.connect(self.choose_track_color)
+        connect_click(self.track_color_button, self.choose_track_color)
         self.update_track_color_button()
 
         self.map_opacity_slider = QSlider(Qt.Orientation.Horizontal)
@@ -1156,6 +1156,11 @@ class MainWindow(QMainWindow):
         self.canvas.shutdown_tiles()
         if event is not None:
             super().closeEvent(event)
+
+
+def connect_click(button: QPushButton, action: Callable[[], None]) -> None:
+    """Run an action on click without the checked flag that Qt adds."""
+    button.clicked.connect(lambda _checked: action())
 
 
 def gesture_transform(source: Viewport, target: Viewport) -> QTransform:

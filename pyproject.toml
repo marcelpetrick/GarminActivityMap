@@ -1,6 +1,6 @@
 [project]
 name = "garmin-visualize-all-activities"
-version = "0.0.116"
+version = "0.0.117"
 description = "Local Garmin Connect activity exporter"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
@@ -24,6 +24,7 @@ include = ["activity_map*", "garmin_export*"]
 dev = [
   "build==1.6.1",
   "coverage==7.18.0",
+  "mutmut==3.10.0",
   "mypy==2.5.0",
   "pytest-cov==7.1.0",
   "pytest-qt==4.5.0",
@@ -61,3 +62,19 @@ files = ["activity_map", "garmin_export", "tests", "benchmarks"]
 [[tool.mypy.overrides]]
 module = ["PyQt6.*"]
 ignore_missing_imports = true
+
+[tool.mutmut]
+source_paths = ["activity_map", "garmin_export"]
+also_copy = [
+  ".github",
+  "README.md",
+  "VERSION",
+  "benchmarks",
+  "documents",
+  "exportGarminYears.sh",
+  "localPipeline.sh",
+  "quickRun.sh",
+  "scripts",
+]
+pytest_add_cli_args = ["--no-cov", "-p", "no:cacheprovider"]
+process_isolation = "forkserver"

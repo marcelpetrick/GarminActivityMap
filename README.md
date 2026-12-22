@@ -37,32 +37,32 @@ python -m activity_map data/garmin
 
 **Note: project is generated with AI.**
 
-- Version: `0.0.116`
+- Version: `0.0.117`
 - Runtime: Python 3.14 (the version used for development, the local pipeline, and CI)
 
 ## Project Size
 
 <!-- project-metrics:start -->
 
-Measured for version `0.0.116` with `python scripts/project_metrics.py`.
+Measured for version `0.0.117` with `python scripts/project_metrics.py`.
 
 | Area | Files | Lines | Code lines | Classes | Functions |
 |---|---:|---:|---:|---:|---:|
-| Application (activity_map) | 18 | 4,052 | 3,505 | 30 | 257 |
+| Application (activity_map) | 18 | 4,057 | 3,508 | 30 | 258 |
 | Exporter (garmin_export) | 7 | 1,552 | 1,346 | 11 | 75 |
-| Tests | 31 | 6,066 | 4,928 | 23 | 366 |
+| Tests | 32 | 6,170 | 5,005 | 23 | 374 |
 | Benchmarks | 2 | 539 | 469 | 2 | 20 |
-| Tooling scripts | 3 | 440 | 373 | 1 | 25 |
-| **Total** | **61** | **12,649** | **10,621** | **67** | **743** |
+| Tooling scripts | 4 | 626 | 529 | 2 | 38 |
+| **Total** | **63** | **12,944** | **10,857** | **68** | **765** |
 
 | Property | Value |
 |---|---|
-| Test functions | 247 |
-| Test cases collected by pytest | 346 |
+| Test functions | 252 |
+| Test cases collected by pytest | 360 |
 | Coverage threshold | 95% enforced by the pipeline |
 | Quality gates | 12 in `localPipeline.sh` |
 | Runtime dependencies | 5, all pinned exactly |
-| Development dependencies | 9, all pinned exactly |
+| Development dependencies | 10, all pinned exactly |
 | Complexity ceiling | no function above radon grade C |
 | Python | 3.14 |
 | License | GPL-3.0-or-later |
@@ -71,7 +71,7 @@ Largest modules:
 
 | Module | Lines |
 |---|---:|
-| `activity_map/widgets.py` | 1,346 |
+| `activity_map/widgets.py` | 1,351 |
 | `garmin_export/cli.py` | 1,045 |
 | `activity_map/loader.py` | 676 |
 | `activity_map/prepared_cache.py` | 427 |
