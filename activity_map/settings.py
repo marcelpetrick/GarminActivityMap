@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -41,7 +43,7 @@ class SettingsStore:
             return AppSettings()
         try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, RecursionError, ValueError) as exc:
             self.last_error = f"Could not load settings: {exc}"
             return AppSettings()
         if not isinstance(payload, dict):
@@ -50,9 +52,9 @@ class SettingsStore:
         return settings_from_mapping(payload)
 
     def save(self, settings: AppSettings) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary_path = self.path.with_name(f".{self.path.name}.tmp")
         try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
             temporary_path.write_text(
                 json.dumps(
                     asdict(settings),
@@ -68,7 +70,8 @@ class SettingsStore:
         except OSError as exc:
             self.last_error = f"Could not save settings: {exc}"
         finally:
-            temporary_path.unlink(missing_ok=True)
+            with suppress(OSError):
+                temporary_path.unlink(missing_ok=True)
 
 
 def settings_from_mapping(payload: dict[str, Any]) -> AppSettings:
@@ -108,13 +111,7 @@ def color_string(value: Any, default: str) -> str:
     if not isinstance(value, str):
         return default
     normalized = value.lower()
-    if len(normalized) != 7 or not normalized.startswith("#"):
-        return default
-    try:
-        int(normalized[1:], 16)
-    except ValueError:
-        return default
-    return normalized
+    return normalized if re.fullmatch(r"#[0-9a-f]{6}", normalized) else default
 
 
 def date_string(value: Any) -> str | None:

@@ -12,11 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .geo import ProjectedPoint
-from .loader import (
-    ACTIVITY_SPEED_LIMITS_KMH,
-    DEFAULT_MAX_SEGMENT_SPEED_KMH,
-    activity_files,
-)
+from .loader import activity_files, parser_signature
 from .models import (
     ActivityTrack,
     LoadReport,
@@ -28,6 +24,7 @@ from .models import (
 from .render import (
     LOD_TOLERANCES,
     MAX_CONTINUOUS_SEGMENT_METERS,
+    MAX_CONTINUOUS_WORLD_STEP,
     MIN_RENDERED_TRACK_POINTS,
     SIMPLIFICATION_TOLERANCE,
     ProjectedBounds,
@@ -35,7 +32,7 @@ from .render import (
     RenderTrack,
 )
 
-CACHE_SCHEMA_VERSION = 6
+CACHE_SCHEMA_VERSION = 7
 CACHE_DIRECTORY_ENVIRONMENT = "ACTIVITY_MAP_PREPARED_CACHE_DIR"
 CACHE_DISABLED_ENVIRONMENT = "ACTIVITY_MAP_DISABLE_PREPARED_CACHE"
 
@@ -81,7 +78,16 @@ class PreparedGeometryCache:
             ):
                 return None
             return decode_snapshot(dataset, value)
-        except EOFError, KeyError, OSError, TypeError, ValueError, zlib.error:
+        except (
+            ArithmeticError,
+            EOFError,
+            LookupError,
+            OSError,
+            StopIteration,
+            TypeError,
+            ValueError,
+            zlib.error,
+        ):
             return None
 
     def save(
@@ -140,8 +146,8 @@ def geometry_signature() -> str:
         "simplification_tolerance": SIMPLIFICATION_TOLERANCE,
         "max_continuous_segment_meters": MAX_CONTINUOUS_SEGMENT_METERS,
         "min_rendered_track_points": MIN_RENDERED_TRACK_POINTS,
-        "max_segment_speed_kmh": DEFAULT_MAX_SEGMENT_SPEED_KMH,
-        "activity_speed_limits_kmh": ACTIVITY_SPEED_LIMITS_KMH,
+        "max_continuous_world_step": MAX_CONTINUOUS_WORLD_STEP,
+        "parser": parser_signature(),
     }
     encoded = json.dumps(parameters, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
@@ -236,6 +242,7 @@ def encode_activity_track(dataset: Path, track: ActivityTrack) -> dict[str, Any]
         "distance": track.total_distance_meters,
         "duration": track.duration_seconds,
         "bounds": encode_track_bounds(track.bounds),
+        "local_start": encode_date(track.local_start_date),
     }
 
 
@@ -275,6 +282,7 @@ def decode_activity_track(dataset: Path, value: dict[str, Any]) -> ActivityTrack
             float(value["duration"]) if value["duration"] is not None else None
         ),
         bounds=decode_track_bounds(value["bounds"]),
+        local_start_date=decode_date(value["local_start"]),
     )
 
 
@@ -288,9 +296,7 @@ def encode_render_track(track: RenderTrack) -> dict[str, Any]:
             if track.label_anchor is not None
             else None
         ),
-        "start": (
-            track.start_date.isoformat() if track.start_date is not None else None
-        ),
+        "start": encode_date(track.start_date),
         "bounds": [
             track.bounds.min_x,
             track.bounds.max_x,
@@ -347,11 +353,15 @@ def decode_render_track(value: dict[str, Any]) -> RenderTrack:
             max_y=float(bounds[3]),
         ),
         levels=levels,
-        start_date=decode_start_date(value["start"]),
+        start_date=decode_date(value["start"]),
     )
 
 
-def decode_start_date(value: Any) -> date | None:
+def encode_date(value: date | None) -> str | None:
+    return None if value is None else value.isoformat()
+
+
+def decode_date(value: Any) -> date | None:
     return None if value is None else date.fromisoformat(str(value))
 
 

@@ -4,10 +4,11 @@ import json
 import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+from .dates import parse_date_text
 from .geo import haversine_distance_meters
 from .models import (
     ActivityTrack,
@@ -53,7 +54,25 @@ ACTIVITY_SPEED_LIMITS_KMH = (
 )
 DEFAULT_PROGRESS_BATCH_SIZE = 50
 ACTIVITY_CONTROL_FILENAMES = frozenset({"manifest.json", "export-state.json"})
+LOCAL_START_KEY = "startTimeLocal"
 CancellationCheck = Callable[[], bool]
+
+
+def parser_signature() -> dict[str, object]:
+    """Describe every table that decides how a file becomes a track."""
+    return {
+        "coordinate_key_pairs": COORDINATE_KEY_PAIRS,
+        "latitude_metric_keys": sorted(LATITUDE_METRIC_KEYS),
+        "longitude_metric_keys": sorted(LONGITUDE_METRIC_KEYS),
+        "timestamp_keys": TIMESTAMP_KEYS,
+        "timestamp_metric_keys": sorted(TIMESTAMP_METRIC_KEYS),
+        "altitude_keys": ALTITUDE_KEYS,
+        "altitude_metric_keys": sorted(ALTITUDE_METRIC_KEYS),
+        "local_start_key": LOCAL_START_KEY,
+        "control_filenames": sorted(ACTIVITY_CONTROL_FILENAMES),
+        "max_segment_speed_kmh": DEFAULT_MAX_SEGMENT_SPEED_KMH,
+        "activity_speed_limits_kmh": ACTIVITY_SPEED_LIMITS_KMH,
+    }
 
 
 class LoadCancelled(RuntimeError):
@@ -215,8 +234,11 @@ def load_activity_result(
 ) -> tuple[ActivityTrack | None, LoadWarning | None]:
     try:
         track = load_activity_file(file_path, max_speed_kmh=max_speed_kmh)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
-        return None, LoadWarning(file_path, str(exc))
+    except OSError as exc:
+        return None, LoadWarning(file_path, str(exc), retryable=True)
+    except Exception as exc:
+        # One unexpected payload must never abort the remaining archive.
+        return None, LoadWarning(file_path, str(exc) or type(exc).__name__)
     if track is None:
         return None, LoadWarning(file_path, "No track points found")
     return track, None
@@ -252,6 +274,7 @@ def load_activity_file(
         ),
         duration_seconds=track_duration_seconds(points),
         bounds=track_bounds(points),
+        local_start_date=find_local_start_date(payload),
     )
 
 
@@ -415,7 +438,7 @@ def parse_optional_float(value: Any) -> float | None:
         return None
     try:
         parsed = float(value)
-    except TypeError, ValueError:
+    except OverflowError, TypeError, ValueError:
         return None
     return parsed if math.isfinite(parsed) else None
 
@@ -426,10 +449,10 @@ def parse_timestamp(value: Any) -> datetime | None:
     if isinstance(value, datetime):
         return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
     if isinstance(value, int | float):
-        seconds = float(value)
-        if abs(seconds) > 10_000_000_000:
-            seconds /= 1_000.0
         try:
+            seconds = float(value)
+            if abs(seconds) > 10_000_000_000:
+                seconds /= 1_000.0
             return datetime.fromtimestamp(seconds, tz=UTC)
         except OverflowError, OSError, ValueError:
             return None
@@ -513,7 +536,7 @@ def track_bounds(points: Sequence[TrackPoint]) -> TrackBounds | None:
 def normalize_coordinate(value: Any, axis: str) -> float | None:
     try:
         coordinate = float(value)
-    except TypeError, ValueError:
+    except OverflowError, TypeError, ValueError:
         return None
 
     if not math.isfinite(coordinate):
@@ -540,7 +563,13 @@ def find_metric_index(
         index = descriptor.get("metricsIndex")
         if index is None:
             index = descriptor.get("index")
-        if key in accepted_keys and isinstance(index, int):
+        if (
+            isinstance(key, str)
+            and key in accepted_keys
+            and isinstance(index, int)
+            and not isinstance(index, bool)
+            and index >= 0
+        ):
             return index
     return None
 
@@ -560,6 +589,26 @@ def find_activity_name(payload: Mapping[str, Any]) -> str | None:
             value = container.get(key)
             if value:
                 return str(value)
+    return None
+
+
+def find_local_start_date(payload: Mapping[str, Any]) -> date | None:
+    """Return the calendar day on which the activity started for the athlete."""
+    activity = payload.get("activity")
+    containers = (
+        payload,
+        payload.get("summary"),
+        activity,
+        activity.get("summaryDTO") if isinstance(activity, Mapping) else None,
+    )
+    for container in containers:
+        if not isinstance(container, Mapping):
+            continue
+        value = container.get(LOCAL_START_KEY)
+        if isinstance(value, str):
+            parsed = parse_date_text(value[:10])
+            if parsed is not None:
+                return parsed
     return None
 
 

@@ -186,6 +186,8 @@ def haversine_distance_meters(start: TrackPoint, end: TrackPoint) -> float:
         math.sin(delta_lat / 2.0) ** 2
         + math.cos(start_lat) * math.cos(end_lat) * math.sin(delta_lon / 2.0) ** 2
     )
+    # Rounding can lift nearly antipodal points just above one.
+    haversine = min(haversine, 1.0)
     return (
         6_371_000.0 * 2.0 * math.atan2(math.sqrt(haversine), math.sqrt(1.0 - haversine))
     )

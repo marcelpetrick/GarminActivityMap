@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 
@@ -51,6 +51,7 @@ class ActivityTrack:
     total_distance_meters: float = 0.0
     duration_seconds: float | None = None
     bounds: TrackBounds | None = None
+    local_start_date: date | None = None
 
     @property
     def start_timestamp(self) -> datetime | None:
@@ -64,6 +65,8 @@ class ActivityTrack:
 class LoadWarning:
     source_file: Path
     message: str
+    # A read failure can disappear without changing the file size or mtime.
+    retryable: bool = False
 
 
 @dataclass(frozen=True, slots=True)

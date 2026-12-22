@@ -47,6 +47,8 @@ class RenderTrack:
 
 
 MAX_CONTINUOUS_SEGMENT_METERS = 5_000.0
+# A larger horizontal step is the short way around the antimeridian.
+MAX_CONTINUOUS_WORLD_STEP = 0.5
 MIN_RENDERED_TRACK_POINTS = 3
 MARKER_MAX_ZOOM = 8_000.0
 SIMPLIFIED_MAX_ZOOM = 120_000.0
@@ -113,17 +115,7 @@ def prepare_track(
         for level in levels
         if level.tolerance_world == SIMPLIFICATION_TOLERANCE
     )
-    latitude_sum = 0.0
-    longitude_sum = 0.0
-    for point in track.points:
-        latitude_sum += point.latitude
-        longitude_sum += point.longitude
-    marker = project_point(
-        TrackPoint(
-            latitude=latitude_sum / len(track.points),
-            longitude=longitude_sum / len(track.points),
-        )
-    )
+    marker = project_point(mean_position(track.points))
     bounds = projected_bounds(segments)
     if bounds is None:
         bounds = ProjectedBounds(marker.x, marker.x, marker.y, marker.y)
@@ -143,7 +135,20 @@ def prepare_track(
     )
 
 
+def mean_position(points: tuple[TrackPoint, ...]) -> TrackPoint:
+    longitudes = [point.longitude for point in points]
+    if max(longitudes) - min(longitudes) > 180.0:
+        # Average across the antimeridian instead of around the globe.
+        longitudes = [value + 360.0 if value < 0.0 else value for value in longitudes]
+    return TrackPoint(
+        latitude=sum(point.latitude for point in points) / len(points),
+        longitude=sum(longitudes) / len(points),
+    )
+
+
 def activity_start_date(track: ActivityTrack) -> date | None:
+    if track.local_start_date is not None:
+        return track.local_start_date
     timestamp = track.start_timestamp
     return None if timestamp is None else timestamp.date()
 
@@ -218,8 +223,10 @@ def split_projected_segments(
         else set()
     )
     for index, point in enumerate(track.points):
+        projected = project_point(point)
         if previous is not None and (
             index in break_end_indexes
+            or abs(projected.x - current[-1].x) > MAX_CONTINUOUS_WORLD_STEP
             or (
                 not validated_segments
                 and haversine_distance_meters(previous, point)
@@ -230,7 +237,7 @@ def split_projected_segments(
                 segments.append(tuple(current))
             current = []
 
-        current.append(project_point(point))
+        current.append(projected)
         previous = point
 
     if len(current) >= 2:

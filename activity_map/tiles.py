@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import http.client
 import math
 import os
 import tempfile
 import threading
 import time
-import urllib.error
 import urllib.request
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -107,12 +108,14 @@ class TileCache:
         try:
             self._pace_download()
             fetched = self._download_tile(coordinate)
-        except OSError, urllib.error.URLError:
+        except OSError, http.client.HTTPException:
             return cached
 
         if not fetched:
             return cached
-        self._store_tile(path, fetched)
+        # A full or read-only disk must not discard a tile that did arrive.
+        with suppress(OSError):
+            self._store_tile(path, fetched)
         return fetched
 
     def _store_tile(self, path: Path, data: bytes) -> None:

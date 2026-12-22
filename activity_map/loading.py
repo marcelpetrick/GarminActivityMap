@@ -71,7 +71,12 @@ def load_and_prepare_directory(
             ),
         )
     raise_if_cancelled(cancelled)
-    if fingerprint is not None and safe_fingerprint(cache, path) == fingerprint:
+    complete = not any(warning.retryable for warning in result.report.warnings)
+    if (
+        complete
+        and fingerprint is not None
+        and safe_fingerprint(cache, path) == fingerprint
+    ):
         raise_if_cancelled(cancelled)
         with suppress(OSError, TypeError, ValueError):
             cache.save(path, fingerprint, result.report, result.render_tracks)

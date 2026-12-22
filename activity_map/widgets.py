@@ -358,6 +358,9 @@ class MapCanvas(QWidget):
     def wheelEvent(self, event: QWheelEvent | None) -> None:
         if event is None:
             return
+        if event.angleDelta().y() == 0:
+            event.ignore()
+            return
         self.begin_gesture()
         factor = 1.18 if event.angleDelta().y() > 0 else 1 / 1.18
         position = event.position()
@@ -537,7 +540,8 @@ class MapCanvas(QWidget):
     ) -> None:
         try:
             data = future.result()
-        except OSError:
+        except Exception:
+            # Any failure must release the tile so a later repaint can retry.
             data = None
         if data is not None:
             self.tile_signals.loaded.emit(coordinate, data)
@@ -701,6 +705,7 @@ class MainWindow(QMainWindow):
         self._load_cancel_event: Event | None = None
         self.settings_store = settings_store or SettingsStore()
         self.settings = self.settings_store.load()
+        self._settings_load_error = self.settings_store.last_error
         self.settings.last_run_timestamp = (
             datetime.now(UTC).replace(microsecond=0).isoformat()
         )
@@ -710,6 +715,8 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel("No directory loaded")
         self.warning_label = QLabel("")
         self.warning_label.setWordWrap(True)
+        self.settings_label = QLabel("")
+        self.settings_label.setWordWrap(True)
 
         self.choose_button = QPushButton("Open Directory")
         self.choose_button.clicked.connect(self.choose_directory)
@@ -812,6 +819,7 @@ class MainWindow(QMainWindow):
         side_layout.addWidget(field_label("Load status"))
         side_layout.addWidget(self.status_label)
         side_layout.addWidget(self.warning_label)
+        side_layout.addWidget(self.settings_label)
         side_layout.addStretch(1)
 
         root = QWidget()
@@ -948,7 +956,7 @@ class MainWindow(QMainWindow):
             )
         else:
             self.warning_label.setText("No warnings")
-        self.settings.last_track_directory = str(self.report.root)
+        self.settings.last_track_directory = str(self.report.root.resolve())
         self.update_date_filter_label()
         self.save_settings()
 
@@ -1135,6 +1143,9 @@ class MainWindow(QMainWindow):
 
     def save_settings(self) -> None:
         self.settings_store.save(self.settings)
+        self.settings_label.setText(
+            self.settings_store.last_error or self._settings_load_error or ""
+        )
 
     def closeEvent(self, event: QCloseEvent | None) -> None:
         self.replay_timer.stop()
