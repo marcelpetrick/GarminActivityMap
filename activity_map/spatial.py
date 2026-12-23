@@ -3,10 +3,18 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .geo import ScreenPoint, Viewport
-from .render import ProjectedBounds, RenderTrack
+from .geo import (
+    ScreenPoint,
+    Viewport,
+    range_contains_edge,
+    widest_gap_middle,
+    world_left_edge,
+)
+from .render import ProjectedBounds, RenderTrack, combined_projected_bounds
 
 DEFAULT_GRID_SIZE = 256
+# Part of the world on each side of a view that its edge avoids if possible.
+VIEW_SURROUNDINGS = 0.25
 
 
 @dataclass(slots=True)
@@ -63,6 +71,33 @@ def visible_tracks(index: TrackSpatialIndex, viewport: Viewport) -> tuple[int, .
 def world_shift(track: RenderTrack, viewport: Viewport) -> int:
     """Return how many worlds east of its own geometry a track is shown."""
     return int(track.bounds.min_x < viewport.world_left)
+
+
+def world_left_for_view(viewport: Viewport, tracks: tuple[RenderTrack, ...]) -> float:
+    """Return a world edge that cuts neither the shown map nor, if possible, a track.
+
+    The edge that suits the tracks is preferred, then the widest free part of the
+    globe. The present edge stays if there is none.
+    """
+    bounds = combined_projected_bounds(tracks)
+    if bounds is None:
+        return viewport.world_left
+    preferred = world_left_edge(bounds.min_x, bounds.max_x)
+    view = viewport_bounds(viewport)
+    spans = [(track.bounds.min_x, track.bounds.max_x) for track in tracks]
+    for room in (VIEW_SURROUNDINGS, 0.0):
+        # Beyond the present edges there is no map that could be cut.
+        shown = (
+            max(min(view.min_x, viewport.center.x - room), viewport.world_left),
+            min(max(view.max_x, viewport.center.x + room), viewport.world_left + 1.0),
+        )
+        occupied = [shown, *spans]
+        if not any(range_contains_edge(preferred, *span) for span in occupied):
+            return preferred
+        middle = widest_gap_middle(occupied)
+        if middle is not None:
+            return middle
+    return viewport.world_left
 
 
 def viewport_bounds(viewport: Viewport, margin_pixels: float = 4.0) -> ProjectedBounds:

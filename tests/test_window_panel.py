@@ -766,6 +766,28 @@ def test_replay_during_a_load_follows_the_new_tracks(
     assert window.canvas.replay_indexes == frozenset({0, 1})
 
 
+def test_replay_stops_when_a_batch_leaves_no_matching_track(
+    window: MainWindow,
+) -> None:
+    complete = prepared(activity("a", 5), activity("b", 11))
+    window._apply_load_progress(0, prepared(activity("a", 5)))
+    window.start_replay()
+    window.start_date_field.setText("2027-01-01")
+    window.apply_date_filter()
+
+    window._apply_load_progress(
+        0, PreparedLoad(complete.report, complete.render_tracks[1:])
+    )
+
+    assert window.replay_timer.isActive() is False
+    assert window.replay_button.text() == "Replay over time"
+    assert window.canvas.replay_active is False
+
+    window.clear_date_filter()
+    window.replay_button.click()
+    assert window.replay_label.text() == "Replaying 2026-01-05 to 2026-01-11: 0%"
+
+
 def test_batches_do_not_start_a_replay(window: MainWindow) -> None:
     complete = prepared(activity("a", 5), activity("b", 11))
     window._apply_load_progress(0, prepared(activity("a", 5)))

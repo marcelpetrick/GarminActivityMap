@@ -22,7 +22,9 @@ from activity_map.geo import (
     fit_projected_viewport,
     fit_viewport,
     project_point,
+    range_contains_edge,
     whole_world_shifts,
+    widest_gap_middle,
     world_left_edge,
 )
 from activity_map.loader import track_bounds
@@ -34,11 +36,13 @@ from activity_map.render import (
     combined_projected_bounds,
     prepare_tracks,
 )
+from activity_map.spatial import visible_tracks, world_left_for_view, world_shift
 from activity_map.tiles import TileCoordinate, visible_tiles
 from activity_map.widgets import MapCanvas
 from tests.gui_helpers import (
     configure_gui_environment,
     drag_canvas,
+    wheel_canvas,
 )
 
 STEP = 0.002
@@ -142,6 +146,40 @@ def test_marker_lies_inside_the_track_bounds(last: float) -> None:
     mean = sum(selected) / len(selected)
     assert track.marker.x == pytest.approx(world_x(mean))
     assert track.bounds.min_x <= track.marker.x <= track.bounds.max_x
+
+
+@pytest.mark.parametrize(
+    ("line", "sparse", "marker"),
+    [
+        ((179.99, 179.992, 179.994), (180.2, 180.4, 180.6, 180.8), 1.0),
+        ((180.006, 180.008, 180.01), (179.2, 179.4, 179.6, 179.8), 0.0),
+    ],
+)
+def test_marker_stays_in_the_world_of_the_drawn_part(
+    line: tuple[float, ...], sparse: tuple[float, ...], marker: float
+) -> None:
+    # The sparse points lie across the line and are too far apart to be drawn.
+    track = prepared(activity("a", *line, *sparse))[0]
+
+    offset = (sum(line) + sum(sparse)) / 7.0 - 180.0
+    assert len(track.segments) == 1
+    assert track.marker.x == pytest.approx(marker + offset / 360.0)
+    assert abs(track.marker.x - track.bounds.min_x) < 0.01
+
+
+def test_marker_inside_a_line_around_the_globe_stays() -> None:
+    longitudes = [float(value) for value in range(-160, 521, 40)]
+    points = tuple(
+        TrackPoint(0.0, (value + 180.0) % 360.0 - 180.0) for value in longitudes
+    )
+    track = ActivityTrack("sail", "sail", Path("sail.json"), points)
+
+    render_track = prepare_tracks((track,), 1e9)[0]
+
+    bounds = render_track.bounds
+    assert bounds.max_x - bounds.min_x > 1.5
+    mean = sum(point.longitude for point in points) / len(points)
+    assert render_track.marker.x == pytest.approx(world_x(mean))
 
 
 def test_recording_gap_on_the_line_keeps_the_extent_tight() -> None:
@@ -282,6 +320,87 @@ def test_track_around_the_globe_stays_one_line() -> None:
     assert segment[-1].x == pytest.approx(world_x(500.0))
     viewport = fit_projected_viewport(segment[0].x, segment[-1].x, 0.5, 0.5, 800, 500)
     assert viewport.world_left == segment[0].x
+
+
+@pytest.mark.parametrize(
+    ("edge", "span", "contained"),
+    [
+        (0.0, (0.9, 1.1), True),
+        (0.0, (0.9, 1.0), False),
+        (0.0, (0.0, 0.1), False),
+        (0.5, (0.4, 0.6), True),
+        (0.5, (0.5, 0.6), False),
+        (0.5, (1.4, 1.6), True),
+        (0.5, (0.6, 1.4), False),
+        (0.5, (0.5, 1.6), True),
+    ],
+)
+def test_edge_inside_a_range(
+    edge: float, span: tuple[float, float], contained: bool
+) -> None:
+    assert range_contains_edge(edge, *span) is contained
+
+
+@pytest.mark.parametrize(
+    ("spans", "middle"),
+    [
+        (((0.4, 0.6),), 0.0),
+        (((0.9, 1.1),), 0.5),
+        (((0.1, 0.2), (0.7, 0.8)), 0.45),
+        (((0.7, 0.8), (0.1, 0.2)), 0.45),
+        (((0.3, 0.4), (0.5, 0.9)), 0.1),
+        # A long range covers the gap behind a shorter one that starts later.
+        (((0.0, 0.7), (0.1, 0.2)), 0.85),
+        (((0.95, 1.25), (0.3, 0.4)), 0.675),
+        (((1.1, 1.3),), 0.7),
+        (((0.0, 0.5), (0.5, 1.0)), None),
+        (((0.2, 1.6),), None),
+    ],
+)
+def test_middle_of_the_widest_gap(
+    spans: tuple[tuple[float, float], ...], middle: float | None
+) -> None:
+    found = widest_gap_middle(spans)
+
+    assert found == (None if middle is None else pytest.approx(middle))
+
+
+def spanning(min_x: float, max_x: float) -> RenderTrack:
+    track = prepared(activity("a", 0.0, STEP, 2 * STEP))[0]
+    return replace(track, bounds=ProjectedBounds(min_x, max_x, 0.5, 0.5))
+
+
+@pytest.mark.parametrize(
+    ("center", "world_left", "zoom", "spans", "expected"),
+    [
+        # Nothing to show and nothing in the way.
+        (0.5, 0.3, 1e6, (), 0.3),
+        (0.5, 0.0, 1e6, ((0.5, 0.6),), 0.0),
+        # A view at the edge of an ordinary world does not move that edge.
+        (0.99, 0.0, 1e6, ((0.3, 0.4),), 0.0),
+        # The line stays open for a view close to it, but not for a distant one.
+        (1.01, 0.5, 1e6, ((0.01, 0.02), (0.3, 0.31), (0.54, 0.55)), 0.425),
+        (1.3, 0.5, 1e6, ((0.01, 0.02), (0.3, 0.31), (0.54, 0.55)), 0.0),
+        # Hardly any room is left: the edge comes closer to the view.
+        (0.48, 0.0, 1e6, ((0.7, 1.29),), 0.495),
+        (0.4951, 0.0, 1e6, ((0.7, 1.29),), 0.392),
+        # Tracks all around the globe, or all of the world in view.
+        (0.5, 0.0, 1e6, ((0.2, 1.3),), 0.0),
+        (0.5, 0.0, 400.0, ((0.95, 1.05),), 0.0),
+    ],
+)
+def test_world_edge_respects_the_view(
+    center: float,
+    world_left: float,
+    zoom: float,
+    spans: tuple[tuple[float, float], ...],
+    expected: float,
+) -> None:
+    view = Viewport(ProjectedPoint(center, 0.5), zoom, 800, 500, world_left)
+
+    edge = world_left_for_view(view, tuple(spanning(*span) for span in spans))
+
+    assert edge == pytest.approx(expected, abs=1e-3)
 
 
 def test_moving_the_world_edge_keeps_the_place() -> None:
@@ -502,6 +621,146 @@ def test_new_batch_moves_the_world_edge_without_moving_the_user_view(
     assert after.zoom == before.zoom
     assert after.center.x == pytest.approx(before.center.x + 1.0)
     assert track_columns(rendered(canvas))
+
+
+def cover_with_tiles(canvas: MapCanvas, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fill the shown world with one color, so that an empty area stands out."""
+    pixmap = QPixmap(8, 8)
+    pixmap.fill(QColor(TILE_COLOR))
+    monkeypatch.setattr(canvas, "_tile_pixmap", lambda _: pixmap)
+    monkeypatch.setattr(canvas, "_request_tile", lambda _: None)
+    canvas.set_tile_layer_enabled(True)
+    canvas.set_tile_opacity(100)
+
+
+def empty_columns(image: QImage) -> list[int]:
+    return [
+        column
+        for column in range(image.width())
+        if image.pixelColor(column, 60) != QColor(TILE_COLOR)
+    ]
+
+
+def assert_every_track_can_be_reached(canvas: MapCanvas) -> None:
+    view = canvas.viewport
+    for index, track in enumerate(canvas.render_tracks):
+        # Neither end of the track lies beyond the edge of the world.
+        for end in (track.bounds.min_x, track.bounds.max_x):
+            target = end + world_shift(track, view)
+            moved = view.pan((view.center.x - target) * view.zoom, 0.0)
+            assert moved.center.x == pytest.approx(target, abs=1e-9)
+            moved = replace(moved, center=ProjectedPoint(target, track.bounds.min_y))
+            assert index in visible_tracks(canvas.spatial_index, moved)
+
+
+@pytest.mark.parametrize(
+    ("first", "batch"),
+    [
+        # Both sides of the line, then the archive becomes worldwide.
+        (
+            (activity("w", *BEFORE_LINE), activity("e", *AFTER_LINE)),
+            (
+                activity("berlin", 13.0, 13.002, 13.004),
+                activity("york", -74.0, -73.998, -73.996),
+            ),
+        ),
+        # The line is only in the padding of the view, and stays there.
+        (
+            (activity("a", *(180.001 + index * STEP for index in range(6))),),
+            (activity("b", *(180.013 + index * STEP for index in range(6))),),
+        ),
+        (
+            (activity("a", *(179.989 + index * STEP for index in range(6))),),
+            (activity("b", *(179.977 + index * STEP for index in range(6))),),
+        ),
+    ],
+)
+def test_new_batch_does_not_cut_the_user_view(
+    canvas: MapCanvas,
+    monkeypatch: pytest.MonkeyPatch,
+    first: tuple[ActivityTrack, ...],
+    batch: tuple[ActivityTrack, ...],
+) -> None:
+    canvas.set_tracks(first)
+    cover_with_tiles(canvas, monkeypatch)
+    drag_canvas(canvas, QPointF(400.0, 250.0), QPointF(410.0, 250.0))
+    before = canvas.viewport
+    columns = track_columns(rendered(canvas))
+    assert columns and before.world_left > 0.0
+
+    canvas.append_prepared_tracks(batch, prepare_tracks(batch))
+
+    image = rendered(canvas)
+    assert canvas.viewport.zoom == before.zoom
+    assert set(columns) <= set(track_columns(image))
+    assert empty_columns(image) == []
+    for distance in (200.0, -400.0):
+        center = canvas.viewport.center.x
+        drag_canvas(canvas, QPointF(400.0, 250.0), QPointF(400.0 + distance, 250.0))
+        moved = (canvas.viewport.center.x - center) * before.zoom
+        assert moved == pytest.approx(-distance)
+        assert empty_columns(rendered(canvas)) == []
+    assert_every_track_can_be_reached(canvas)
+
+
+def test_new_batch_cuts_neither_the_view_nor_a_new_track(
+    canvas: MapCanvas, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    crossing = activity("x", *CROSSING)
+    canvas.set_tracks((activity("a", 120.0, 120.002, 120.004),))
+    cover_with_tiles(canvas, monkeypatch)
+    # Exactly where the edge of the world would go for these two tracks.
+    canvas.viewport = replace(canvas.viewport, center=ProjectedPoint(0.41668, 0.5))
+    canvas.viewport_adjusted_by_user = True
+
+    canvas.append_prepared_tracks((crossing,), prepare_tracks((crossing,)))
+
+    assert canvas.viewport.center.x % 1.0 == pytest.approx(0.41668)
+    assert empty_columns(rendered(canvas)) == []
+    assert_every_track_can_be_reached(canvas)
+
+
+def test_new_crossing_track_can_be_reached_from_a_view_of_the_whole_world(
+    canvas: MapCanvas, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    crossing = activity("x", *CROSSING)
+    canvas.set_tracks((activity("a", 13.0, 13.002, 13.004),))
+    cover_with_tiles(canvas, monkeypatch)
+    canvas.viewport = Viewport(ProjectedPoint(0.5, 0.5), 400.0, 800, 500)
+    wheel_canvas(canvas, QPointF(400.0, 250.0), -120)
+    before = canvas.viewport
+
+    canvas.append_prepared_tracks((crossing,), prepare_tracks((crossing,)))
+
+    assert canvas.viewport == before
+    line = project_point(crossing.points[5])
+    # A power of two, so that the tiles meet between two pixels.
+    zoom = 2.0**23
+    canvas.viewport = replace(before, center=ProjectedPoint(1.0, line.y), zoom=zoom)
+    for _ in range(2):
+        drag_canvas(canvas, QPointF(400.0, 250.0), QPointF(100.0, 250.0))
+    assert canvas.viewport.center.x == pytest.approx(1.0 + 600.0 / zoom, abs=1e-9)
+    assert empty_columns(rendered(canvas)) == []
+    assert_every_track_can_be_reached(canvas)
+
+
+@pytest.mark.parametrize(
+    ("longitudes", "neighbour", "column"),
+    [
+        ((179.99, 179.992, 179.994, 180.2, 180.4, 180.6, 180.8), -120.0, 96),
+        ((180.006, 180.008, 180.01, 179.2, 179.4, 179.6, 179.8), 140.0, 704),
+    ],
+)
+def test_marker_of_a_track_with_dropped_points_is_painted(
+    canvas: MapCanvas, longitudes: tuple[float, ...], neighbour: float, column: int
+) -> None:
+    other = activity("b", neighbour, neighbour + STEP, neighbour + 2 * STEP)
+    canvas.set_tracks((activity("a", *longitudes), other))
+
+    columns = track_columns(rendered(canvas))
+
+    assert canvas.visible_track_count == 2
+    assert [value for value in columns if abs(value - column) <= 10]
 
 
 def test_new_batch_without_visible_tracks_keeps_the_view(canvas: MapCanvas) -> None:

@@ -130,8 +130,10 @@ def prepare_track(
         label_anchor = None
     else:
         label_anchor = ProjectedPoint(bounds.min_x, bounds.max_y)
-        if marker.x < bounds.min_x and bounds.max_x > 1.0:
-            marker = ProjectedPoint(marker.x + 1.0, marker.y)
+        if not bounds.min_x <= marker.x <= bounds.max_x:
+            # Dropped points can pull the mean across the antimeridian.
+            worlds = round((bounds.min_x + bounds.max_x) / 2.0 - marker.x)
+            marker = ProjectedPoint(marker.x + worlds, marker.y)
     return RenderTrack(
         activity_id=track.activity_id,
         name=track.name,

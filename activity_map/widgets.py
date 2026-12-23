@@ -64,7 +64,6 @@ from .geo import (
     format_scale_distance,
     latitude_from_projected_y,
     project_point,
-    world_left_edge,
 )
 from .loader import LoadCancelled
 from .loading import PreparedLoad, load_and_prepare_directory
@@ -92,7 +91,12 @@ from .replay import (
     tracks_until,
 )
 from .settings import SettingsStore
-from .spatial import TrackSpatialIndex, visible_tracks, world_shift
+from .spatial import (
+    TrackSpatialIndex,
+    visible_tracks,
+    world_left_for_view,
+    world_shift,
+)
 from .tiles import (
     OSM_ATTRIBUTION,
     TileCache,
@@ -295,11 +299,8 @@ class MapCanvas(QWidget):
         self.update()
 
     def move_world_edge(self) -> None:
-        """Show new tracks across the antimeridian without moving the view."""
-        bounds = combined_projected_bounds(self.filtered_render_tracks())
-        if bounds is None:
-            return
-        world_left = world_left_edge(bounds.min_x, bounds.max_x)
+        """Keep tracks in one piece without moving or cutting the view."""
+        world_left = world_left_for_view(self.viewport, self.filtered_render_tracks())
         if world_left != self.viewport.world_left:
             self.finish_gesture()
             self.viewport = self.viewport.with_world_left(world_left)
@@ -344,6 +345,8 @@ class MapCanvas(QWidget):
         if event is None:
             return
         if event.button() == Qt.MouseButton.LeftButton:
+            # A view of the whole world may have kept an edge that cuts a track.
+            self.move_world_edge()
             self.begin_gesture()
             self._last_drag_pos = event.position().toPoint()
 
@@ -1032,10 +1035,12 @@ class MainWindow(QMainWindow):
             previous_count = len(self.canvas.tracks)
             new_tracks = result.report.tracks[previous_count:]
             self.canvas.append_prepared_tracks(new_tracks, result.render_tracks)
-            if self._replay_span is not None:
+            if self.replay_timer.isActive():
                 self._replay_span = track_date_span(
                     self.canvas.filtered_render_tracks()
                 )
+                if self._replay_span is None:
+                    self.stop_replay()
         self.status_label.setText(
             f"Loading... {len(result.report.tracks)} tracks, "
             f"{result.report.point_count} points"

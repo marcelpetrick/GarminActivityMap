@@ -46,8 +46,8 @@ class GeoBounds:
 class Viewport:
     """A view of one world whose left edge lies at the projected x `world_left`.
 
-    The edge is the antimeridian at 0 unless the fitted tracks cross it. Then it
-    lies on the far side of the globe and x keeps growing beyond 1.
+    The edge is the antimeridian at 0 unless the tracks or the view cross it. Then
+    it lies elsewhere on the globe and x keeps growing beyond 1.
     """
 
     center: ProjectedPoint
@@ -277,6 +277,24 @@ def world_left_edge(min_x: float, max_x: float) -> float:
         return 0.0
     # The far side of the globe, but never inside a range wider than the world.
     return min((min_x + max_x) / 2.0 - 0.5, min_x)
+
+
+def range_contains_edge(edge: float, start: float, end: float) -> bool:
+    """Report whether a world edge would cut an x range, in any world."""
+    return edge + math.floor(start - edge) + 1.0 < end
+
+
+def widest_gap_middle(spans: Iterable[tuple[float, float]]) -> float | None:
+    """Return the x in the middle of the widest part of the globe without a range."""
+    placed = sorted((start % 1.0, start % 1.0 + end - start) for start, end in spans)
+    reached = max(end for _start, end in placed) - 1.0
+    gaps = []
+    for start, end in placed:
+        gaps.append((start - reached, reached))
+        reached = max(reached, end)
+    width, gap_start = max(gaps)
+    # Rounding can leave a tiny gap between ranges that touch.
+    return (gap_start + width / 2.0) % 1.0 if width > 1e-9 else None
 
 
 def fit_viewport(
