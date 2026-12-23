@@ -182,6 +182,27 @@ jobs:
             --title "Garmin Activity Map ${TAG}" \
             --notes-file release-notes.md
 
+      - name: Publish the badge data
+        # shields.io refuses to read github.com, so release assets cannot feed the
+        # badges. It accepts raw.githubusercontent.com, which serves this branch.
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          BRANCH=refs/heads/badges
+          # Empty on the first run; a failing lookup stops the step.
+          PARENT="$(git ls-remote origin "${BRANCH}" | cut -f 1)"
+          if [[ -n "${PARENT}" ]]; then
+            git fetch origin "${BRANCH}"
+            PARENT="$(git rev-parse FETCH_HEAD)"
+          fi
+          TREE="$(for FILE in release-assets/badge-*.json; do
+            printf '100644 blob %s\t%s\n' "$(git hash-object -w "${FILE}")" "${FILE##*/}"
+          done | git mktree)"
+          COMMIT="$(git commit-tree "${TREE}" ${PARENT:+-p "${PARENT}"} \
+            -m "chore: update badge data for ${TAG}")"
+          git push origin "${COMMIT}:${BRANCH}"
+
       - name: Upload release assets as a workflow artifact
         uses: actions/upload-artifact@v7.0.2
         with:

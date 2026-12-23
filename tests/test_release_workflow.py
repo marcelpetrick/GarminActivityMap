@@ -1,8 +1,19 @@
+import os
 import re
+import subprocess
 from pathlib import Path
+from textwrap import dedent
+from urllib.parse import quote
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
+BADGES = (
+    "badge-branch-coverage.json",
+    "badge-line-coverage.json",
+    "badge-mutation-score.json",
+)
 
 
 def workflow_jobs() -> dict[str, str]:
@@ -94,6 +105,112 @@ def test_used_job_outputs_are_declared_and_written() -> None:
             rf"printf '{output}=%s\\n' .* \| tee -a \"\$\{{GITHUB_OUTPUT\}}\"",
             jobs["version"],
         )
+
+
+def step_script(job: str, name: str) -> str:
+    step = job.partition(f"      - name: {name}\n")[2].partition("\n      - name: ")[0]
+    return dedent(step.partition("        run: |\n")[2])
+
+
+def git(repository: Path, *arguments: str) -> str:
+    result = subprocess.run(
+        ["git", *arguments], cwd=repository, check=True, capture_output=True, text=True
+    )
+    return result.stdout.strip()
+
+
+@pytest.fixture
+def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Create a bare repository whose master has one commit."""
+    # The step must not depend on the Git configuration of this machine.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    bare = tmp_path / "origin.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "master", str(bare))
+    seed = tmp_path / "seed"
+    git(tmp_path, "init", "-q", "-b", "master", str(seed))
+    identity = ("-c", "user.name=Test User", "-c", "user.email=test@example.invalid")
+    git(seed, *identity, "commit", "-q", "--allow-empty", "-m", "initial")
+    git(seed, "push", "-q", str(bare), "master")
+    return bare
+
+
+def publish_badges(checkout: Path, content: str) -> int:
+    assets = checkout / "release-assets"
+    assets.mkdir()
+    for name in (*BADGES, "SHA256SUMS"):
+        (assets / name).write_text(f"{content} {name}\n", encoding="utf-8")
+    script = step_script(workflow_jobs()["release"], "Publish the badge data")
+    result = subprocess.run(
+        ["bash", "-e", "-c", script],
+        cwd=checkout,
+        env={**os.environ, "TAG": "v0.0.1"},
+        check=False,
+    )
+    return result.returncode
+
+
+def test_badge_data_is_committed_to_its_own_branch(
+    origin: Path, tmp_path: Path
+) -> None:
+    master = git(origin, "rev-parse", "master")
+    # Both clones predate the branch, so the second run has to fetch it.
+    checkouts = [tmp_path / "first", tmp_path / "second"]
+    for checkout in checkouts:
+        git(tmp_path, "clone", "-q", str(origin), str(checkout))
+
+    tips = []
+    for checkout in checkouts:
+        assert publish_badges(checkout, checkout.name) == 0
+        tips.append(git(origin, "rev-parse", "badges"))
+        assert git(origin, "ls-tree", "--name-only", "badges").split() == list(BADGES)
+        for name in BADGES:
+            assert git(origin, "show", f"badges:{name}") == f"{checkout.name} {name}"
+        assert git(checkout, "rev-parse", "HEAD") == master
+        assert git(checkout, "symbolic-ref", "HEAD") == "refs/heads/master"
+        assert git(checkout, "status", "--porcelain") == "?? release-assets/"
+
+    first, second = tips
+    history = git(origin, "rev-list", "--parents", "badges").splitlines()
+    assert history == [f"{second} {first}", first]
+    assert git(origin, "rev-parse", "master") == master
+
+
+def test_badge_data_is_not_published_when_the_remote_is_unreachable(
+    origin: Path, tmp_path: Path
+) -> None:
+    checkout = tmp_path / "checkout"
+    git(tmp_path, "clone", "-q", str(origin), str(checkout))
+    git(checkout, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+
+    assert publish_badges(checkout, "new") != 0
+
+
+def test_badge_branch_is_pushed_after_publication_without_force() -> None:
+    release = workflow_jobs()["release"]
+    script = step_script(release, "Publish the badge data")
+
+    assert release.index("gh release create") < release.index("Publish the badge data")
+    assert re.findall(r"git push.*", script) == [
+        'git push origin "${COMMIT}:${BRANCH}"'
+    ]
+    assert "cp build/badges/badge-*.json release-assets/" in release
+
+
+def test_readme_badges_read_the_badge_branch() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    repository = "marcelpetrick/GarminActivityMap"
+    badges = re.findall(
+        r"\(https://img\.shields\.io/endpoint\?url=([^)]+)\)\]\(([^)]+)\)", readme
+    )
+
+    assert sorted(badges) == [
+        (
+            quote(f"https://raw.githubusercontent.com/{repository}/badges/{name}", ""),
+            f"https://github.com/{repository}/releases/latest",
+        )
+        for name in BADGES
+    ]
 
 
 def test_mutation_shards_cover_every_production_module() -> None:

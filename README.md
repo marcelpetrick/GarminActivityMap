@@ -4,9 +4,9 @@
 [![Release](https://github.com/marcelpetrick/GarminActivityMap/actions/workflows/release.yml/badge.svg?branch=master)](https://github.com/marcelpetrick/GarminActivityMap/releases)
 [![Python](https://img.shields.io/badge/python-3.14-blue)](https://www.python.org/)
 [![Latest release](https://img.shields.io/github/v/release/marcelpetrick/GarminActivityMap)](https://github.com/marcelpetrick/GarminActivityMap/releases/latest)
-[![Line coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fgithub.com%2Fmarcelpetrick%2FGarminActivityMap%2Freleases%2Flatest%2Fdownload%2Fbadge-line-coverage.json)](https://github.com/marcelpetrick/GarminActivityMap/releases/latest)
-[![Branch coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fgithub.com%2Fmarcelpetrick%2FGarminActivityMap%2Freleases%2Flatest%2Fdownload%2Fbadge-branch-coverage.json)](https://github.com/marcelpetrick/GarminActivityMap/releases/latest)
-[![Mutation score](https://img.shields.io/endpoint?url=https%3A%2F%2Fgithub.com%2Fmarcelpetrick%2FGarminActivityMap%2Freleases%2Flatest%2Fdownload%2Fbadge-mutation-score.json)](https://github.com/marcelpetrick/GarminActivityMap/releases/latest)
+[![Line coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmarcelpetrick%2FGarminActivityMap%2Fbadges%2Fbadge-line-coverage.json)](https://github.com/marcelpetrick/GarminActivityMap/releases/latest)
+[![Branch coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmarcelpetrick%2FGarminActivityMap%2Fbadges%2Fbadge-branch-coverage.json)](https://github.com/marcelpetrick/GarminActivityMap/releases/latest)
+[![Mutation score](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmarcelpetrick%2FGarminActivityMap%2Fbadges%2Fbadge-mutation-score.json)](https://github.com/marcelpetrick/GarminActivityMap/releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 
 A private-first archive tool for turning a Garmin Connect account into a local, reusable activity dataset. It pulls activity summaries and detail payloads into JSON files so future analysis, dashboards, and visualizations can work from your own disk instead of repeatedly touching the Garmin service.
@@ -42,28 +42,28 @@ The tracks in this screenshot are synthetic.
 
 **Note: project is generated with AI.**
 
-- Version: `0.0.124`
+- Version: `0.0.125`
 - Runtime: Python 3.14 (the version used for development, the local pipeline, and CI)
 
 ## Project Size
 
 <!-- project-metrics:start -->
 
-Measured for version `0.0.124` with `python scripts/project_metrics.py`.
+Measured for version `0.0.125` with `python scripts/project_metrics.py`.
 
 | Area | Files | Lines | Code lines | Classes | Functions |
 |---|---:|---:|---:|---:|---:|
 | Application (activity_map) | 18 | 4,199 | 3,624 | 30 | 268 |
 | Exporter (garmin_export) | 7 | 1,570 | 1,359 | 11 | 76 |
-| Tests | 54 | 14,169 | 11,306 | 48 | 928 |
+| Tests | 54 | 14,286 | 11,399 | 48 | 936 |
 | Benchmarks | 2 | 539 | 469 | 2 | 20 |
 | Tooling scripts | 5 | 679 | 570 | 2 | 41 |
-| **Total** | **86** | **21,156** | **17,328** | **93** | **1333** |
+| **Total** | **86** | **21,273** | **17,421** | **93** | **1341** |
 
 | Property | Value |
 |---|---|
-| Test functions | 618 |
-| Test cases collected by pytest | 1239 |
+| Test functions | 622 |
+| Test cases collected by pytest | 1243 |
 | Coverage threshold | 99% of lines and 99% of branches, each enforced |
 | Mutation score threshold | 80% enforced before every release |
 | Quality gates | 12 in `localPipeline.sh` |
@@ -412,7 +412,8 @@ For every push to `master`, the release workflow validates the shared version,
 runs the mutation tests in parallel parts, and enforces their combined score. For
 a new version it then reruns the pipeline, creates an annotated tag, and publishes packages, documentation,
 metrics, and checksums as a public GitHub Release. The measured coverage and
-mutation score are part of that release and feed the badges at the top of this file. If publication fails after the tag was pushed, a
+mutation score are part of that release. The workflow also commits them to the
+generated `badges` branch, which feeds the badges at the top of this file. If publication fails after the tag was pushed, a
 rerun verifies and reuses that tag instead of permanently skipping the release.
 
 Before a major automated operation, create a verified checkpoint and confirm
