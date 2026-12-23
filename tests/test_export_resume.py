@@ -137,9 +137,13 @@ def test_checkpoint_survives_failure_to_publish_final_file(
 
     with monkeypatch.context() as patch:
         patch.setattr(cli, "write_json", disk_full)
-        with pytest.raises(OSError, match="disk full"):
-            cli.export_activities(client, config)
+        failed = cli.export_activities(client, config)
 
+    assert (failed.downloaded_count, failed.files) == (0, [])
+    assert failed.failure_reasons == {"101": "disk full"}
+    state = json.loads((tmp_path / "export-state.json").read_text())
+    assert (state["status"], state["failed_activity_ids"]) == ("incomplete", ["101"])
+    assert (state["pending"], state["failures"]) == (0, 1)
     assert cli.has_detail_payload(cli.checkpoint_path(config, "101"))
     client.detail_calls.clear()
     result = cli.export_activities(client, config)

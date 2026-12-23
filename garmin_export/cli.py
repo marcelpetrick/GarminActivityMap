@@ -7,6 +7,7 @@ import os
 import random
 import time
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
@@ -361,13 +362,27 @@ def authenticate_client(tokenstore: str | None) -> GarminClient:
     from garminconnect import GarminConnectAuthenticationError
 
     try:
-        login_with_stop(client, tokenstore)
-        return client
-    except GarminConnectAuthenticationError:
+        with suppress(GarminConnectAuthenticationError):
+            login_with_stop(client, tokenstore)
+            return client
         # Missing, unreadable or rejected cached credentials require user login.
+        # Outside the handler, so a new error is not chained to the rejection.
         client = build_client()
         login_with_stop(client, tokenstore)
         return client
+    except ExportStopped:
+        raise
+    except Exception as exc:
+        raise ExportFailed(login_failure_message(exc)) from exc
+
+
+def login_failure_message(exc: Exception) -> str:
+    # The error text may contain credentials or tickets, so it is never shown.
+    status = status_code(exc)
+    if status == 401:
+        return "Login failed: Garmin rejected the email, password or MFA code."
+    reason = type(exc).__name__ if status is None else f"HTTP {status}"
+    return f"Login failed: {reason}. Check the network connection and try again later."
 
 
 def login_with_stop(client: GarminClient, tokenstore: str | None) -> None:
@@ -461,28 +476,28 @@ def export_activities(
         payload: dict[str, Any] = {"summary": activity}
         verbose_log(config.verbose, f"{progress_label} export activity {activity_id}")
 
-        if config.include_details:
-            try:
+        try:
+            if config.include_details:
                 payload = complete_activity_payload(
                     client, config, executor, activity, output_file
                 )
-            except ExportStopped as exc:
-                record_stopped_export(config, progress, exc)
-                raise
-            except Exception as exc:
-                progress.failures += 1
-                progress.pending -= 1
-                if progress.failed_activity_ids is not None:
-                    progress.failed_activity_ids.append(activity_id)
-                progress.failure_reasons[activity_id] = failure_reason(exc)
-                update_progress(config.output_dir, progress)
-                verbose_log(
-                    config.verbose,
-                    f"{progress_label} failed activity {activity_id}: {exc}",
-                )
-                continue
+            write_json(output_file, payload)
+        except ExportStopped as exc:
+            record_stopped_export(config, progress, exc)
+            raise
+        except Exception as exc:
+            progress.failures += 1
+            progress.pending -= 1
+            if progress.failed_activity_ids is not None:
+                progress.failed_activity_ids.append(activity_id)
+            progress.failure_reasons[activity_id] = failure_reason(exc)
+            update_progress(config.output_dir, progress)
+            verbose_log(
+                config.verbose,
+                f"{progress_label} failed activity {activity_id}: {exc}",
+            )
+            continue
 
-        write_json(output_file, payload)
         if config.include_details:
             checkpoint_path(config, activity_id).unlink(missing_ok=True)
         verbose_log(
@@ -1022,7 +1037,10 @@ def validate_date_arg(
 def write_json(path: Path, payload: Any) -> None:
     temporary_path = path.with_name(f".{path.name}.tmp")
     try:
-        with temporary_path.open("w", encoding="utf-8") as file:
+        # Lone surrogates, the only unencodable text, become JSON \udXXX escapes.
+        with temporary_path.open(
+            "w", encoding="utf-8", errors="backslashreplace"
+        ) as file:
             json.dump(payload, file, indent=2, sort_keys=True, ensure_ascii=False)
             file.write("\n")
         temporary_path.replace(path)

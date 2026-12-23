@@ -422,6 +422,32 @@ def test_written_json_is_readable_and_stable(tmp_path: Path) -> None:
     assert read(path) == {"a": 1, "b": "Ä"}
 
 
+def test_lone_surrogates_are_written_as_json_escapes(tmp_path: Path) -> None:
+    named = summary(1) | {"activityName": "Ä \ud83d"}
+
+    result = cli.export_activities(
+        garmin(Client(named, summary(2))), make_config(tmp_path, include_details=False)
+    )
+
+    path = tmp_path / "activities" / "1.json"
+    assert '"activityName": "Ä \\ud83d"'.encode() in path.read_bytes()
+    assert read(path) == {"summary": named}
+    assert (result.downloaded_count, result.failed_count) == (2, 0)
+    assert read(tmp_path / "export-state.json")["status"] == "complete"
+
+
+def test_failed_summary_write_does_not_stop_the_run(tmp_path: Path) -> None:
+    # A directory at the target path makes replacing the file fail.
+    (tmp_path / "activities" / "1.json").mkdir(parents=True)
+    config = make_config(tmp_path, include_details=False, skip_existing=False)
+
+    result = cli.export_activities(garmin(Client(summary(1), summary(2))), config)
+
+    assert result.files == ["activities/2.json"]
+    assert list(result.failure_reasons) == ["1"]
+    assert read(tmp_path / "export-state.json")["status"] == "incomplete"
+
+
 def year_config(output: Path, **changes: Any) -> year_range.YearRangeConfig:
     values: dict[str, Any] = {
         "start_year": 2027,

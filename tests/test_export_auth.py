@@ -8,7 +8,7 @@ import pytest
 from pytest import MonkeyPatch
 
 from garmin_export import cli, year_range
-from garmin_export.request_errors import ExportStopped
+from garmin_export.request_errors import ExportFailed, ExportStopped
 from tests.test_export_requests import HttpFailure
 
 
@@ -103,10 +103,57 @@ def test_failed_session_request_does_not_trigger_credential_login(
     monkeypatch.setattr(garminconnect.Garmin, "login", denied)
     monkeypatch.setattr(getpass, "getpass", unexpected_prompt)
     monkeypatch.setattr("builtins.input", unexpected_prompt)
-    expected = ExportStopped if status in {403, 427, 429} else HttpFailure
+    expected = ExportStopped if status in {403, 427, 429} else ExportFailed
     with pytest.raises(expected):
         cli.authenticate_client("unused")
     assert calls == 1
+
+
+RETRY_HINT = "Check the network connection and try again later."
+
+
+@pytest.mark.parametrize("module", [cli, year_range])
+@pytest.mark.parametrize("cached_session_rejected", [False, True])
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (HttpFailure(503), f"Login failed: HTTP 503. {RETRY_HINT}"),
+        (
+            ConnectionError("typed-password"),
+            f"Login failed: ConnectionError. {RETRY_HINT}",
+        ),
+        (
+            garminconnect.GarminConnectAuthenticationError("typed-password"),
+            "Login failed: Garmin rejected the email, password or MFA code.",
+        ),
+    ],
+)
+def test_login_failure_ends_with_a_short_message_without_credentials(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    module: Any,
+    cached_session_rejected: bool,
+    error: Exception,
+    message: str,
+) -> None:
+    outcomes: list[Exception] = [error]
+    if cached_session_rejected or "rejected" in message:
+        outcomes.insert(0, garminconnect.GarminConnectAuthenticationError("stale"))
+
+    def login(self: Any, tokenstore: str | None) -> None:
+        raise outcomes.pop(0)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GARMIN_EMAIL", "offline@example.invalid")
+    monkeypatch.setattr(garminconnect.Garmin, "login", login)
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "typed-password")
+
+    assert module.main(["--tokenstore", "unused"]) == 1
+
+    assert outcomes == []
+    printed = capsys.readouterr()
+    assert (printed.out, printed.err) == (f"{message}\n", "")
 
 
 def test_build_client_prompts_for_email_and_mfa(monkeypatch: MonkeyPatch) -> None:

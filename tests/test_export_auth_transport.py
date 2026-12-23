@@ -9,11 +9,12 @@ import garminconnect
 import pytest
 from curl_cffi import requests as cffi_requests
 from pytest import MonkeyPatch
+from requests import ConnectionError as RequestsConnectionError
 from requests import Response, Session
 
 from garmin_export import cli
 from garmin_export.authentication import stop_on_auth_block
-from garmin_export.request_errors import ExportStopped
+from garmin_export.request_errors import ExportFailed, ExportStopped
 
 PROFILE = {"displayName": "offline", "fullName": "Offline Test"}
 LOGIN = {"responseStatus": {"type": "SUCCESSFUL"}, "serviceTicketId": "ST-offline"}
@@ -214,6 +215,39 @@ def test_invalid_credentials_keep_original_authentication_error(
     with pytest.raises(garminconnect.GarminConnectAuthenticationError):
         cli.login_with_stop(client, None)
     assert len(http.calls) == 2
+
+
+@pytest.mark.parametrize(
+    ("reply", "reason"),
+    [
+        ((401, {"responseStatus": {"type": "INVALID_USERNAME_PASSWORD"}}), "rejected"),
+        ((503, "<html>unavailable</html>"), "HTTP 503"),
+        (RequestsConnectionError("offline-password"), "GarminConnectConnectionError"),
+    ],
+)
+def test_sdk_login_failures_become_short_messages(
+    monkeypatch: MonkeyPatch, reply: Any, reason: str
+) -> None:
+    http = OfflineHTTP(monkeypatch, [])
+    offline_client(monkeypatch)
+
+    def respond(method: str, _url: str) -> Response:
+        if isinstance(reply, Exception):
+            raise reply
+        http.responses = [
+            SIGN_IN_PAGE if method == "GET" and reply[0] == 401 else reply
+        ]
+        return OfflineHTTP.reply(http, method, _url)
+
+    monkeypatch.setattr(http, "reply", respond)
+    with pytest.raises(ExportFailed) as failed:
+        cli.authenticate_client(None)
+    hint = "Check the network connection and try again later."
+    assert str(failed.value) == (
+        "Login failed: Garmin rejected the email, password or MFA code."
+        if reason == "rejected"
+        else f"Login failed: {reason}. {hint}"
+    )
 
 
 @pytest.mark.parametrize("exception", [RuntimeError, KeyboardInterrupt])
