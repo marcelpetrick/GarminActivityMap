@@ -75,10 +75,10 @@ Drive the controls that affect the map.
 
 Assertions:
 
-- Track visibility toggles change rendered output state.
-- Tile visibility can be disabled for deterministic tests.
+- The date range changes which tracks are visible.
+- The `OpenStreetMap layer` checkbox hides the tiles while the tracks stay visible.
 - Opacity and color controls update the render configuration.
-- Track-name and marker options update canvas state without forcing a full reload.
+- The `Show track names` checkbox updates canvas state without forcing a full reload.
 
 ### 4. Settings persist across application instances
 

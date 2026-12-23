@@ -186,6 +186,8 @@ The GUI renders tracks only; no heat aggregation or density overlay remains.
 22. Release automation and project reporting [done]
     - Publish every version from GitHub Actions with a git tag, release notes,
       and verified artifacts, gated by the full local pipeline.
+    - Later changed: each push to `master` publishes only its newest version, and
+      the mutation score must pass as well.
     - Report the size and shape of the project in the [README](../README.md) from a script.
 
 ## Done Criteria

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -123,17 +122,16 @@ def status_counts(mutants: dict[str, int | None]) -> Counter[str]:
 
 def mutation_table(modules: dict[str, dict[str, int | None]]) -> list[str]:
     lines = [
-        "| Module | Mutants | Killed | Survived | No tests | Timeout | Crashed |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        "| Module | Mutants | Killed | Survived | No tests | Timeout | Crashed "
+        "| Not checked |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
     ]
+    statuses = ("killed", "survived", "no tests", "timeout", "crashed", "not checked")
     for module, mutants in sorted(modules.items()):
         if not mutants:
             continue
         counts = status_counts(mutants)
-        cells = " | ".join(
-            str(counts[status])
-            for status in ("killed", "survived", "no tests", "timeout", "crashed")
-        )
+        cells = " | ".join(str(counts[status]) for status in statuses)
         lines.append(f"| `{module}` | {len(mutants)} | {cells} |")
     return lines
 
@@ -178,7 +176,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for score in scores:
         print(score.describe())
     if unchecked:
-        print(f"{unchecked} mutants were not checked", file=sys.stderr)
+        print(f"Gate failed: {unchecked} mutants were not checked")
     return 0 if all(score.ok for score in scores) and not unchecked else 1
 
 

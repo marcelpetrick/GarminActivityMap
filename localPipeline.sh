@@ -78,7 +78,14 @@ formatting() {
 
 lint() {
   activate_venv || return 1
-  bash -n localPipeline.sh quickRun.sh exportGarminYears.sh scripts/*.sh || return 1
+  local script
+  # bash -n checks only its first file argument.
+  for script in localPipeline.sh quickRun.sh exportGarminYears.sh scripts/*.sh; do
+    if ! bash -n "$script"; then
+      STEP_DETAIL="shell syntax error in $script"
+      return 1
+    fi
+  done
   local log="$tmp_dir/lint.log"
   if ! python -m ruff check . 2>&1 | tee "$log"; then
     STEP_DETAIL="$(grep -cE '^[^ ]+:[0-9]+:[0-9]+:' "$log" || true) violations"
@@ -129,6 +136,10 @@ docs_build() {
 
 build() {
   activate_venv || return 1
+  if ! python scripts/check_version.py; then
+    STEP_DETAIL="version check failed"
+    return 1
+  fi
   python -m compileall activity_map garmin_export tests benchmarks || return 1
   local log="$tmp_dir/build.log"
   if ! python -m build 2>&1 | tee "$log"; then
@@ -194,7 +205,9 @@ run_smoke() {
   export ACTIVITY_MAP_DISABLE_TILES=1
   python -m garmin_export --help >/dev/null || return 1
   ./exportGarminYears.sh --help >/dev/null || return 1
-  python -m activity_map --smoke-test >/dev/null || return 1
+  # The window saves its settings, so keep the user's own file out of reach.
+  ACTIVITY_MAP_SETTINGS_PATH="$tmp_dir/settings.json" \
+    python -m activity_map --smoke-test >/dev/null || return 1
   STEP_DETAIL="garmin_export, exportGarminYears.sh and activity_map smoke runs succeeded"
 }
 

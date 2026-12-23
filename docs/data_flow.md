@@ -2,7 +2,7 @@
 
 This document describes the desktop map architecture, first reviewed on
 2026-06-23 and updated for the state described under
-[Status as of 2026-08-14](#status-as-of-2026-08-14). The measured results of
+[Status as of 2026-12-22](#status-as-of-2026-12-22). The measured results of
 each performance phase are in
 [speed_improvements20260623.md](speed_improvements20260623.md), and the module
 overview is in [architecture.md](architecture.md). It covers local JSON ingestion, render preparation, interaction,
@@ -248,7 +248,7 @@ scale bar still uses `drawLine`.
 Map tilt is not implemented. It should only be introduced together with
 GPU-backed transforms, as decided in the speed improvement review.
 
-## Status as of 2026-08-14
+## Status as of 2026-12-22
 
 The commit-by-commit notes that used to live here described the state before
 the performance work packages landed and are superseded by

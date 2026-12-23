@@ -77,6 +77,37 @@ def test_cross_package_and_cyclic_imports_are_reported(
     ]
 
 
+@pytest.mark.parametrize("module", ["loader", "__main__"])
+@pytest.mark.parametrize(
+    "statement",
+    ["import garmin_export", "from garmin_export import __version__"],
+)
+def test_importing_the_other_package_itself_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, statement: str, module: str
+) -> None:
+    monkeypatch.setattr(check_architecture, "ROOT", tmp_path)
+    graph = graph_for(
+        tmp_path,
+        {f"activity_map/{module}.py": statement, "garmin_export/__init__.py": ""},
+    )
+
+    assert check_architecture.architecture_errors(graph) == [
+        f"activity_map.{module} must not import garmin_export"
+    ]
+
+
+def test_relative_imports_in_a_package_file_stay_in_the_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(check_architecture, "ROOT", tmp_path)
+    graph = graph_for(
+        tmp_path,
+        {"activity_map/__init__.py": "from .geo import x", "activity_map/geo.py": ""},
+    )
+
+    assert graph == {"activity_map": {"activity_map.geo"}, "activity_map.geo": set()}
+
+
 def test_unrelated_imports_resolve_to_nothing_local() -> None:
     node = ast.parse("from collections import abc").body[0]
     assert isinstance(node, ast.ImportFrom)

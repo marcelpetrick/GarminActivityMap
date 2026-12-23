@@ -1,4 +1,5 @@
 import re
+import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,8 +38,17 @@ def _validate_architecture() -> None:
         raise SystemExit("Architecture documentation must include C4-style diagrams")
 
 
+def linked_files(content: str, source: Path) -> set[Path]:
+    """Return the existing repository files that a document links to."""
+    targets = {
+        (source.parent / match["target"]).resolve()
+        for match in LINK_TARGET.finditer(content)
+    }
+    return {path for path in targets if path.is_file() and path.is_relative_to(ROOT)}
+
+
 def rewrite_links(content: str, source: Path, bundled: set[Path]) -> str:
-    """Point relative links at bundled documents to their flat bundle names."""
+    """Point relative links at bundled files to their flat bundle names."""
 
     def replace(match: re.Match[str]) -> str:
         target = match["target"]
@@ -55,11 +65,17 @@ def rewrite_links(content: str, source: Path, bundled: set[Path]) -> str:
 def _copy_markdown_documents() -> list[Path]:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     sources = sorted([README, *DOCUMENTS_DIR.glob("*.md")])
-    bundled = {source.resolve() for source in sources}
+    contents = {source: _read(source) for source in sources}
+    documents = {source.resolve() for source in sources}
+    linked = {
+        path for source in sources for path in linked_files(contents[source], source)
+    }
+    for path in linked - documents:
+        shutil.copyfile(path, OUTPUT_DIR / path.name)
     copied: list[Path] = []
     for source in sources:
         target = OUTPUT_DIR / source.name
-        content = rewrite_links(_read(source), source, bundled)
+        content = rewrite_links(contents[source], source, documents | linked)
         target.write_text(content, encoding="utf-8")
         copied.append(target)
     return copied

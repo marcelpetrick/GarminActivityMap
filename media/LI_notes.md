@@ -11,7 +11,7 @@ Ten things worth knowing, as raw material for a post.
 - **12 quality gates in one script:** [`localPipeline.sh`](../localPipeline.sh) covers environment setup, formatting, lint, static analysis (strict mypy, dead code, complexity), architecture rules, docs, package build, more than 1,100 tests, at least 99% line and 99% branch coverage, a performance budget, and CLI/GUI smoke runs.
 - **CI = local:** GitHub Actions runs the exact same script, so a green badge means the same thing as a green local run. The GUI is tested end-to-end offscreen with fabricated Garmin-shaped data.
 - **Hands-off releases:** a push to master checks the version, reruns every gate, tags the commit, and publishes the wheel, sdist, docs, a metrics report and SHA256 checksums as a GitHub Release.
-- **Built with AI, held to a high bar:** about 10,000 lines of code in 110+ commits since June 2026, every dependency pinned exactly, and GPLv3 licensed. The AI wrote the code, and the pipeline decides what counts as done.
+- **Built with AI, held to a high bar:** well over 10,000 lines of code including tests ([current numbers](../README.md#project-size)) in 110+ commits since June 2026, every dependency pinned exactly, and GPLv3 licensed. The AI wrote the code, and the pipeline decides what counts as done.
 
 ## Tech stack
 

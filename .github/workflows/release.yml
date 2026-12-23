@@ -14,21 +14,58 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  version:
+    name: Check the version
+    # A manual run on another branch must not publish unmerged code. All other
+    # jobs need this one, so they are skipped with it.
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      released: ${{ steps.check.outputs.released }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Verify the version and look for its GitHub release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="$(python scripts/check_version.py)"
+          # A tag without a release is an interrupted publication, so ignore tags.
+          RELEASED=false
+          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+            RELEASED=true
+          fi
+          printf 'version=%s\n' "${VERSION}" | tee -a "${GITHUB_OUTPUT}"
+          printf 'released=%s\n' "${RELEASED}" | tee -a "${GITHUB_OUTPUT}"
+
   mutation:
     name: Mutation tests
-    if: github.ref == 'refs/heads/master'
+    # Runs for released versions too: the score is enforced on every push.
+    needs: version
     uses: ./.github/workflows/mutation.yml
 
   release:
     name: Verify, tag and publish
-    # A manual run on another branch must not publish unmerged code.
-    if: github.ref == 'refs/heads/master'
-    needs: mutation
+    needs: [version, mutation]
+    if: needs.version.outputs.released == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       QT_QPA_PLATFORM: offscreen
       ACTIVITY_MAP_DISABLE_TILES: "1"
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: v${{ needs.version.outputs.version }}
 
     steps:
       - name: Check out repository
@@ -56,50 +93,16 @@ jobs:
             libxcb-shape0 \
             libxkbcommon-x11-0
 
-      - name: Resolve and verify the release version
-        run: |
-          set -euo pipefail
-          VERSION="$(tr -d '[:space:]' < VERSION)"
-          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            printf 'VERSION file does not contain a SemVer value: %s\n' "${VERSION}" >&2
-            exit 1
-          fi
-          PACKAGE_VERSION="$(python -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"])')"
-          MODULE_VERSION="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' activity_map/__init__.py)"
-          if [[ "${VERSION}" != "${PACKAGE_VERSION}" || "${VERSION}" != "${MODULE_VERSION}" ]]; then
-            printf 'Version mismatch: VERSION=%s pyproject=%s module=%s\n' \
-              "${VERSION}" "${PACKAGE_VERSION}" "${MODULE_VERSION}" >&2
-            exit 1
-          fi
-          printf 'VERSION=%s\n' "${VERSION}" >> "${GITHUB_ENV}"
-          printf 'TAG=v%s\n' "${VERSION}" >> "${GITHUB_ENV}"
-
-      - name: Skip versions that already have a GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            printf 'GitHub Release %s already exists; nothing to publish.\n' "${TAG}"
-            printf 'ALREADY_RELEASED=true\n' >> "${GITHUB_ENV}"
-          else
-            printf 'GitHub Release %s is missing; publication will continue.\n' "${TAG}"
-            printf 'ALREADY_RELEASED=false\n' >> "${GITHUB_ENV}"
-          fi
-
       - name: Run the local pipeline
-        if: env.ALREADY_RELEASED == 'false'
         run: ./localPipeline.sh
 
       - name: Download the mutation badge data
-        if: env.ALREADY_RELEASED == 'false'
         uses: actions/download-artifact@v8.0.2
         with:
           name: mutation-badge
           path: build/badges
 
       - name: Assemble release assets
-        if: env.ALREADY_RELEASED == 'false'
         run: |
           set -euo pipefail
           mkdir -p release-assets
@@ -112,11 +115,13 @@ jobs:
           ls -l release-assets
 
       - name: Write release notes
-        if: env.ALREADY_RELEASED == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # Every push publishes once, so cover all commits since the last release.
-          PREVIOUS_TAG="$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_SHA}^" 2>/dev/null || true)"
+          PREVIOUS_TAG="$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' |
+            bash scripts/previousRelease.sh "${GITHUB_SHA}")"
           CHANGES="${PREVIOUS_TAG:+${PREVIOUS_TAG}..}${GITHUB_SHA}"
           BUILT_AT="$(date --utc +'%Y-%m-%dT%H:%M:%SZ')"
           {
@@ -147,7 +152,6 @@ jobs:
           cat release-notes.md
 
       - name: Create or verify the annotated tag
-        if: env.ALREADY_RELEASED == 'false'
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -169,7 +173,6 @@ jobs:
           git push origin "${TAG}"
 
       - name: Publish the GitHub release
-        if: env.ALREADY_RELEASED == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -180,7 +183,6 @@ jobs:
             --notes-file release-notes.md
 
       - name: Upload release assets as a workflow artifact
-        if: env.ALREADY_RELEASED == 'false'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: release-assets

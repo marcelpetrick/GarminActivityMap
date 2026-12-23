@@ -57,23 +57,17 @@ def test_tests_group_reports_test_functions() -> None:
 
 
 def test_readme_metrics_section_is_current() -> None:
+    """Fix a failure with: python scripts/project_metrics.py --write"""
     metrics = load_metrics_module()
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8").splitlines()
 
-    assert metrics.START_MARKER in readme
-    assert metrics.END_MARKER in readme
-
-    stored = readme.partition(metrics.START_MARKER)[2].partition(metrics.END_MARKER)[0]
-    generated = metrics.render(collect=False)
-    generated_body = generated.partition(metrics.START_MARKER)[2].partition(
-        metrics.END_MARKER
-    )[0]
-    stored_rows = [line for line in stored.splitlines() if line.startswith("| Area")]
-    generated_rows = [
-        line for line in generated_body.splitlines() if line.startswith("| Area")
+    section = readme[
+        readme.index(metrics.START_MARKER) : readme.index(metrics.END_MARKER) + 1
     ]
+    # Counting the collected cases needs a second pytest run, so skip that row.
+    stored = [line for line in section if not line.startswith("| Test cases ")]
 
-    assert stored_rows == generated_rows
+    assert stored == metrics.render(collect=False).splitlines()
 
 
 def test_write_requires_the_markers(

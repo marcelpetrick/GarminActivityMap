@@ -31,7 +31,9 @@ FORBIDDEN_IMPORTS = {
 
 
 def module_name(path: Path) -> str:
-    return ".".join(path.relative_to(ROOT).with_suffix("").parts)
+    parts = path.relative_to(ROOT).with_suffix("").parts
+    # Imports name a package itself, never its __init__ file.
+    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
 
 def local_imports(path: Path) -> set[str]:
@@ -72,12 +74,7 @@ def resolve_import_from(
 
 def python_modules() -> tuple[Path, ...]:
     return tuple(
-        sorted(
-            path
-            for package in PACKAGES
-            for path in (ROOT / package).glob("*.py")
-            if path.name != "__main__.py"
-        )
+        sorted(path for package in PACKAGES for path in (ROOT / package).glob("*.py"))
     )
 
 

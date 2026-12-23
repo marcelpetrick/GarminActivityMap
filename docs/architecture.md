@@ -106,7 +106,7 @@ flowchart LR
   geo --> models
 ```
 
-- `activity_map.loader` recursively reads Garmin JSON files, validates coordinates and timestamps, computes segment speed, and flags malformed, coordinate-free, or implausible geometry without changing source payloads.
+- `activity_map.loader` recursively reads Garmin JSON files, validates coordinates and timestamps, computes segment speed, and flags malformed, coordinate-free, or implausible geometry without changing source payloads. Copies of one activity in several export folders yield one track.
 - `activity_map.geo` owns coordinate bounds, Web Mercator projection, viewport transforms, pan, zoom, and fit behavior.
 - `activity_map.render` prepares projected marker geometry and multi-level simplified geometry so painting remains responsive.
 - `activity_map.loading` coordinates cooperatively cancellable background loading and immutable prepared snapshots without blocking the GUI thread.
@@ -118,7 +118,7 @@ flowchart LR
 - `activity_map.qt_render` lazily retains requested Qt path levels and provides world transforms for batched drawing and cached backdrop geometry.
 - `activity_map.prepared_cache` stores versioned parsed-track and prepared-render snapshots under private local cache storage, keyed by source fingerprint, the parser tables, and the geometry parameters that produced them, with atomic replacement and removal of superseded entries.
 - `activity_map.tiles` chooses visible OpenStreetMap raster tiles, reads local cached tiles, and downloads missing tiles with a stable request identity and a shared download pace that respects the provider's usage policy.
-- `activity_map.settings` loads and atomically persists versioned user preferences with validation and safe fallback defaults.
+- `activity_map.settings` loads and atomically persists versioned user preferences with validation and safe fallback defaults, and keeps an unreadable file as a numbered backup.
 - `activity_map.widgets` owns the PyQt window, controls, canvas drawing, and user interaction.
 - `activity_map.app` provides `python -m activity_map` and the non-interactive smoke entry point.
 
@@ -159,7 +159,7 @@ sequenceDiagram
 - Documentation must build with `python scripts/build_docs.py`, which validates this document and bundles it with the [README](../README.md) and the other documents.
 - The full local pipeline must pass before each commit.
 - The same pipeline runs on GitHub Actions through `.github/workflows/local-pipeline.yml`, offscreen and with tile downloads disabled.
-- `.github/workflows/release.yml` publishes one tagged GitHub Release per push to `master` with a new version, but only after that same pipeline and the sharded mutation tests pass and the version is consistent across `VERSION`, `pyproject.toml`, and the package. Publication is resumable when tag creation succeeded but release creation did not: the existing tag is verified against the release commit and reused.
+- `.github/workflows/release.yml` publishes one tagged GitHub Release per push to `master` with a new version, but only after that same pipeline and the sharded mutation tests pass. A short first job checks that the version is consistent across `VERSION`, `pyproject.toml`, and the package, and skips publication if it is already released; the local pipeline checks the consistency too. The release notes start at the latest published release. Publication is resumable when tag creation succeeded but release creation did not: the existing tag is verified against the release commit and reused.
 - Major automated operations require a clean committed checkpoint verified by `scripts/agentPreflight.sh`.
 - Work packages remain isolated in reviewable commits with architecture and verification decisions recorded in commit history and documentation.
 - Any new user-facing workflow should include synthetic tests or an offscreen smoke check where practical.

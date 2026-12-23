@@ -83,7 +83,7 @@ def test_shards_are_merged_and_only_real_kills_count(
 
     assert gate.main(["mutation", str(first), str(second)]) == 0
     output = capsys.readouterr().out
-    assert "| `activity_map/geo.py` | 5 | 4 | 0 | 0 | 1 | 0 |" in output
+    assert "| `activity_map/geo.py` | 5 | 4 | 0 | 0 | 1 | 0 | 0 |" in output
     assert "Mutation score: 80.00% (4/5) meets the 80% threshold" in output
 
 
@@ -94,11 +94,22 @@ def test_every_other_outcome_lowers_the_score(tmp_path: Path, exit_code: int) ->
     assert gate.main(["mutation", str(directory)]) == 1
 
 
-def test_unchecked_or_missing_mutants_fail_the_gate(tmp_path: Path) -> None:
+def test_unchecked_or_missing_mutants_fail_the_gate(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     results: dict[str, int | None] = {str(number): 1 for number in range(99)}
     directory = shard(tmp_path / "a", {**results, "last": None})
     empty = tmp_path / "empty"
     empty.mkdir()
 
     assert gate.main(["mutation", str(directory)]) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "| Module | Mutants | Killed | Survived | No tests | Timeout | Crashed "
+        "| Not checked |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
+        "| `activity_map/geo.py` | 100 | 99 | 0 | 0 | 0 | 0 | 1 |",
+        "",
+        "Mutation score: 99.00% (99/100) meets the 80% threshold",
+        "Gate failed: 1 mutants were not checked",
+    ]
     assert gate.main(["mutation", str(empty)]) == 1
