@@ -339,16 +339,56 @@ def test_vanished_tile_is_skipped_during_eviction(tmp_path: Path) -> None:
     assert stored_columns(cache) == [2, 3]
 
 
-def test_eviction_stops_at_an_entry_that_cannot_be_removed(tmp_path: Path) -> None:
-    cache = TileCache(tmp_path, maximum_cache_tiles=1)
+def test_eviction_skips_an_entry_that_cannot_be_removed(tmp_path: Path) -> None:
+    cache = TileCache(tmp_path, maximum_cache_tiles=3)
     blocker = tmp_path / "5" / "1" / "0.png"
     blocker.mkdir(parents=True)
     os.utime(blocker, (1, 1))
 
-    store(cache, x=2, size=1)
+    remaining = []
+    for x in range(2, 7):
+        store(cache, x=x, size=1)
+        remaining.append(stored_columns(cache))
 
+    # The blocker keeps its place, so only the oldest other tile has to go.
+    assert remaining == [[1, 2], [1, 2, 3], [1, 3, 4], [1, 4, 5], [1, 5, 6]]
     assert blocker.is_dir()
+
+
+def test_eviction_ends_when_only_undeletable_entries_remain(tmp_path: Path) -> None:
+    cache = TileCache(tmp_path, maximum_cache_tiles=1)
+    for x in (1, 2):
+        blocker = tmp_path / "5" / str(x) / "0.png"
+        blocker.mkdir(parents=True)
+        os.utime(blocker, (x, x))
+
+    store(cache, x=3, size=1)
+
     assert stored_columns(cache) == [1, 2]
+
+
+def test_undeletable_tile_still_counts_and_is_evicted_later(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = TileCache(tmp_path, maximum_cache_bytes=10)
+    locked = store(cache, x=1, size=4)
+    store(cache, x=2, size=3)
+    store(cache, x=3, size=3)
+    unlink = Path.unlink
+
+    def deny_locked(self: Path, missing_ok: bool = False) -> None:
+        if self == locked:
+            raise PermissionError("in use")
+        unlink(self, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "unlink", deny_locked)
+        store(cache, x=4, size=2)
+        assert stored_columns(cache) == [1, 3, 4]
+        assert cache.load_cached_tile(column(1)) == b"xxxx"
+
+    store(cache, x=5, size=2)
+    assert stored_columns(cache) == [3, 4, 5]
 
 
 def test_known_tiles_are_not_rescanned_for_every_download(tmp_path: Path) -> None:

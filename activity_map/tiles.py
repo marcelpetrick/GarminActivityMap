@@ -187,25 +187,30 @@ class TileCache:
         self._cache_size_bytes = sum(size for _modified, size in entries.values())
 
     def _evict_oldest_tiles(self) -> None:
-        if self._cache_entries is None:
+        if self._cache_entries is None or not self._exceeds_limits(self._cache_entries):
             return
-        while (
-            self._cache_size_bytes > self.maximum_cache_bytes
-            or len(self._cache_entries) > self.maximum_cache_tiles
-        ):
-            tile_path, (_modified, size) = min(
-                self._cache_entries.items(),
-                key=lambda item: (item[1][0], item[0]),
-            )
+        oldest_first = sorted(
+            self._cache_entries.items(), key=lambda item: (item[1][0], item[0])
+        )
+        for tile_path, (_modified, size) in oldest_first:
             try:
                 tile_path.unlink()
             except FileNotFoundError:
                 pass
             except OSError:
-                return
+                # The file still takes up its place; the next tile has to go.
+                continue
             self._cache_entries.pop(tile_path)
             self._cache_size_bytes -= size
             self._remove_empty_parents(tile_path.parent)
+            if not self._exceeds_limits(self._cache_entries):
+                return
+
+    def _exceeds_limits(self, entries: dict[Path, tuple[float, int]]) -> bool:
+        return (
+            self._cache_size_bytes > self.maximum_cache_bytes
+            or len(entries) > self.maximum_cache_tiles
+        )
 
     def _remove_empty_parents(self, directory: Path) -> None:
         while directory != self.root:
