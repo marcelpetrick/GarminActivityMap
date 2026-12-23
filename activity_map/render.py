@@ -3,15 +3,23 @@ from __future__ import annotations
 import math
 import os
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
-from .geo import ProjectedPoint, haversine_distance_meters, project_point
+from .geo import (
+    ProjectedPoint,
+    continuous_longitudes,
+    haversine_distance_meters,
+    project_point,
+    whole_world_shifts,
+)
 from .models import ActivityTrack, TrackPoint
 
 
 @dataclass(frozen=True, slots=True)
 class ProjectedBounds:
+    """Projected extent; across the antimeridian `max_x` exceeds 1."""
+
     min_x: float
     max_x: float
     min_y: float
@@ -122,6 +130,8 @@ def prepare_track(
         label_anchor = None
     else:
         label_anchor = ProjectedPoint(bounds.min_x, bounds.max_y)
+        if marker.x < bounds.min_x and bounds.max_x > 1.0:
+            marker = ProjectedPoint(marker.x + 1.0, marker.y)
     return RenderTrack(
         activity_id=track.activity_id,
         name=track.name,
@@ -136,10 +146,8 @@ def prepare_track(
 
 
 def mean_position(points: tuple[TrackPoint, ...]) -> TrackPoint:
-    longitudes = [point.longitude for point in points]
-    if max(longitudes) - min(longitudes) > 180.0:
-        # Average across the antimeridian instead of around the globe.
-        longitudes = [value + 360.0 if value < 0.0 else value for value in longitudes]
+    # Average across the antimeridian instead of around the globe.
+    longitudes = continuous_longitudes(points)
     return TrackPoint(
         latitude=sum(point.latitude for point in points) / len(points),
         longitude=sum(longitudes) / len(points),
@@ -225,6 +233,9 @@ def split_projected_segments(
     segments: list[tuple[ProjectedPoint, ...]] = []
     current: list[ProjectedPoint] = []
     previous = None
+    previous_x = 0.0
+    # Whole worlds between the projected points and the continuous line.
+    worlds = 0
 
     validated_segments = len(track.segments) == max(len(track.points) - 1, 0)
     break_end_indexes = (
@@ -241,7 +252,6 @@ def split_projected_segments(
         projected = project_point(point)
         if previous is not None and (
             index in break_end_indexes
-            or abs(projected.x - current[-1].x) > MAX_CONTINUOUS_WORLD_STEP
             or (
                 not validated_segments
                 and haversine_distance_meters(previous, point)
@@ -251,13 +261,70 @@ def split_projected_segments(
             if len(current) >= 2:
                 segments.append(tuple(current))
             current = []
+            worlds = 0
+        elif current and abs(projected.x - previous_x) > MAX_CONTINUOUS_WORLD_STEP:
+            worlds += 1 if projected.x < previous_x else -1
 
+        previous_x = projected.x
+        if worlds:
+            projected = ProjectedPoint(projected.x + worlds, projected.y)
         current.append(projected)
         previous = point
 
     if len(current) >= 2:
         segments.append(tuple(current))
-    return tuple(segments)
+    return place_segments(tuple(segments))
+
+
+def place_segments(
+    segments: tuple[tuple[ProjectedPoint, ...], ...],
+) -> tuple[tuple[ProjectedPoint, ...], ...]:
+    """Move segments by whole worlds until they lie closest together.
+
+    The result starts inside the world and runs beyond its right edge when the
+    track crosses the antimeridian.
+    """
+    bounds = projected_bounds(segments)
+    if bounds is None or not may_cross_antimeridian(bounds):
+        return segments
+    in_world = tuple(
+        shift_segment(segment, worlds_to_start(segment)) for segment in segments
+    )
+    shifts = whole_world_shifts(
+        [
+            (min(point.x for point in segment), max(point.x for point in segment))
+            for segment in in_world
+        ]
+    )
+    return tuple(
+        shift_segment(segment, shift)
+        for segment, shift in zip(in_world, shifts, strict=True)
+    )
+
+
+def worlds_to_start(segment: tuple[ProjectedPoint, ...]) -> int:
+    """Return the shift that lets a segment start inside the world."""
+    if all(0.0 <= point.x <= 1.0 for point in segment):
+        return 0
+    return -math.floor(min(point.x for point in segment))
+
+
+def shift_segment(
+    segment: tuple[ProjectedPoint, ...],
+    worlds: int,
+) -> tuple[ProjectedPoint, ...]:
+    if worlds == 0:
+        return segment
+    return tuple(ProjectedPoint(point.x + worlds, point.y) for point in segment)
+
+
+def may_cross_antimeridian(bounds: ProjectedBounds) -> bool:
+    """Report whether parts of an extent could lie closer across the line."""
+    return (
+        bounds.min_x < 0.0
+        or bounds.max_x > 1.0
+        or bounds.max_x - bounds.min_x > MAX_CONTINUOUS_WORLD_STEP
+    )
 
 
 def track_label_anchor(track: RenderTrack) -> ProjectedPoint | None:
@@ -324,9 +391,18 @@ def combined_projected_bounds(
 ) -> ProjectedBounds | None:
     if not tracks:
         return None
-    return ProjectedBounds(
+    bounds = ProjectedBounds(
         min_x=min(track.bounds.min_x for track in tracks),
         max_x=max(track.bounds.max_x for track in tracks),
         min_y=min(track.bounds.min_y for track in tracks),
         max_y=max(track.bounds.max_y for track in tracks),
+    )
+    if not may_cross_antimeridian(bounds):
+        return bounds
+    spans = [(track.bounds.min_x, track.bounds.max_x) for track in tracks]
+    placed = tuple(zip(spans, whole_world_shifts(spans), strict=True))
+    return replace(
+        bounds,
+        min_x=min(start + shift for (start, _end), shift in placed),
+        max_x=max(end + shift for (_start, end), shift in placed),
     )

@@ -1,0 +1,576 @@
+"""Tracks across longitude 180/-180, from the parsed file to the painted map."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from dataclasses import replace
+from itertools import pairwise
+from pathlib import Path
+
+import pytest
+from PyQt6.QtCore import QPointF
+from PyQt6.QtGui import QColor, QImage, QPixmap
+from pytestqt.qtbot import QtBot
+
+from activity_map.geo import (
+    GeoBounds,
+    ProjectedPoint,
+    ScreenPoint,
+    Viewport,
+    coordinate_bounds,
+    fit_projected_viewport,
+    fit_viewport,
+    project_point,
+    whole_world_shifts,
+    world_left_edge,
+)
+from activity_map.loader import track_bounds
+from activity_map.loading import load_and_prepare_directory
+from activity_map.models import ActivityTrack, TrackPoint
+from activity_map.render import (
+    ProjectedBounds,
+    RenderTrack,
+    combined_projected_bounds,
+    prepare_tracks,
+)
+from activity_map.tiles import TileCoordinate, visible_tiles
+from activity_map.widgets import MapCanvas
+from tests.gui_helpers import (
+    configure_gui_environment,
+    drag_canvas,
+)
+
+STEP = 0.002
+CROSSING = tuple(179.99 + index * STEP for index in range(11))
+BEFORE_LINE = tuple(179.96 + index * STEP for index in range(6))
+AFTER_LINE = tuple(-179.98 + index * STEP for index in range(6))
+TRACK_COLOR = "#ff0000"
+TILE_COLOR = "#00ff00"
+
+
+def activity(name: str, *longitudes: float, latitude: float = -17.0) -> ActivityTrack:
+    """A track along a parallel; longitudes beyond 180 are wrapped like GPS data."""
+    points = tuple(
+        TrackPoint(latitude, value - 360.0 if value > 180.0 else value)
+        for value in longitudes
+    )
+    return ActivityTrack(name, name, Path(f"{name}.json"), points)
+
+
+def prepared(*tracks: ActivityTrack) -> tuple[RenderTrack, ...]:
+    result = prepare_tracks(tracks)
+    assert len(result) == len(tracks)
+    return result
+
+
+def merged(*tracks: ActivityTrack) -> ProjectedBounds:
+    bounds = combined_projected_bounds(prepared(*tracks))
+    assert bounds is not None
+    return bounds
+
+
+def world_x(longitude: float) -> float:
+    return (longitude + 180.0) / 360.0
+
+
+@pytest.fixture
+def canvas(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Iterator[MapCanvas]:
+    configure_gui_environment(monkeypatch, tmp_path)
+    monkeypatch.setenv("ACTIVITY_MAP_TILE_CACHE_DIR", str(tmp_path / "tiles"))
+    widget = MapCanvas()
+    qtbot.addWidget(widget)
+    widget.resize(800, 500)
+    widget.set_track_color(QColor(TRACK_COLOR))
+    widget.set_track_opacity(100)
+    yield widget
+    widget.shutdown_tiles()
+
+
+def rendered(canvas: MapCanvas) -> QImage:
+    return canvas.render_to_pixmap().toImage()
+
+
+def track_columns(image: QImage) -> list[int]:
+    """Columns with track color in the rows around the vertical center."""
+    middle = image.height() // 2
+    return [
+        column
+        for column in range(image.width())
+        if any(
+            image.pixelColor(column, row).red() > 140
+            and image.pixelColor(column, row).green() < 60
+            for row in range(middle - 3, middle + 4)
+        )
+    ]
+
+
+# Preparation ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_crossing_track_is_one_line_in_every_level(direction: int) -> None:
+    track = prepared(activity("a", *CROSSING[::direction]))[0]
+
+    assert [len(segment) for segment in track.segments] == [len(CROSSING)]
+    for level in track.levels:
+        assert len(level.segments) == 1
+        ends = sorted((level.segments[0][0].x, level.segments[0][-1].x))
+        assert ends == pytest.approx([world_x(179.99), world_x(180.01)])
+    columns = [point.x for point in track.segments[0]]
+    steps = [abs(end - start) for start, end in pairwise(columns)]
+    assert steps == pytest.approx([STEP / 360.0] * len(steps))
+
+
+def test_crossing_track_has_its_real_extent() -> None:
+    track = prepared(activity("a", *CROSSING))[0]
+
+    assert track.bounds.min_x == pytest.approx(world_x(179.99))
+    assert track.bounds.max_x == pytest.approx(world_x(180.01))
+    assert track.label_anchor == ProjectedPoint(track.bounds.min_x, track.bounds.max_y)
+
+
+@pytest.mark.parametrize("last", [180.01, 180.05])
+def test_marker_lies_inside_the_track_bounds(last: float) -> None:
+    longitudes = (*CROSSING[:4], *(180.0 + index * STEP for index in range(26)))
+    selected = [value for value in longitudes if value <= last]
+
+    track = prepared(activity("a", *selected))[0]
+
+    mean = sum(selected) / len(selected)
+    assert track.marker.x == pytest.approx(world_x(mean))
+    assert track.bounds.min_x <= track.marker.x <= track.bounds.max_x
+
+
+def test_recording_gap_on_the_line_keeps_the_extent_tight() -> None:
+    # Neither part crosses the line; about ten kilometres between them are missing.
+    track = prepared(activity("a", 179.94, 179.95, -179.96, -179.95))[0]
+
+    assert [len(segment) for segment in track.segments] == [2, 2]
+    assert track.bounds.min_x == pytest.approx(world_x(179.94))
+    assert track.bounds.max_x == pytest.approx(world_x(180.05))
+
+
+def test_dropped_gps_spikes_do_not_move_later_parts_to_another_world() -> None:
+    # The single far points turn once around the globe and are never drawn.
+    track = prepared(activity("a", 0.0, 0.01, 120.0, -120.0, 0.02, 0.03))[0]
+
+    assert track.bounds.min_x == world_x(0.0)
+    assert track.bounds.max_x == pytest.approx(world_x(0.03))
+
+
+def test_track_touching_the_line_stays_on_its_side() -> None:
+    west = prepared(activity("a", 179.98, 179.99, 180.0))[0]
+    east = prepared(activity("a", 180.0, -179.99, -179.98))[0]
+    on_line = prepared(activity("a", 180.0, 180.0, 180.0))[0]
+
+    assert (west.bounds.min_x, west.bounds.max_x) == (world_x(179.98), 1.0)
+    assert (east.bounds.min_x, east.bounds.max_x) == pytest.approx(
+        (0.0, world_x(-179.98))
+    )
+    assert (on_line.bounds.min_x, on_line.bounds.max_x) == (1.0, 1.0)
+
+
+def test_crossing_track_is_prepared_like_its_twin_away_from_the_line() -> None:
+    crossing = prepared(activity("a", *CROSSING))[0]
+    twin = prepared(activity("a", *(value - 90.0 for value in CROSSING)))[0]
+
+    assert [level.point_count for level in crossing.levels] == [
+        level.point_count for level in twin.levels
+    ]
+    assert crossing.bounds.max_x - crossing.bounds.min_x == pytest.approx(
+        twin.bounds.max_x - twin.bounds.min_x
+    )
+
+
+# Geographic bounds ---------------------------------------------------------
+
+
+def test_geographic_bounds_cross_the_line() -> None:
+    points = activity("a", *CROSSING).points
+
+    parsed = track_bounds(points)
+    generic = coordinate_bounds(points)
+
+    assert parsed is not None and generic is not None
+    assert parsed.width == pytest.approx(0.02)
+    assert (parsed.min_longitude, parsed.max_longitude) == pytest.approx(
+        (179.99, 180.01)
+    )
+    assert (generic.min_longitude, generic.max_longitude) == (
+        parsed.min_longitude,
+        parsed.max_longitude,
+    )
+
+
+def test_wide_track_that_does_not_cross_keeps_its_bounds() -> None:
+    points = tuple(TrackPoint(0.0, float(value)) for value in range(-100, 101, 10))
+
+    parsed = track_bounds(points)
+
+    assert parsed is not None
+    assert (parsed.min_longitude, parsed.max_longitude) == (-100.0, 100.0)
+
+
+def test_fit_viewport_accepts_bounds_across_the_line() -> None:
+    crossing = fit_viewport(GeoBounds(-1.0, 1.0, 179.0, 181.0), 800, 500)
+    twin = fit_viewport(GeoBounds(-1.0, 1.0, 89.0, 91.0), 800, 500)
+
+    assert crossing.zoom == pytest.approx(twin.zoom)
+    assert crossing.center.x == pytest.approx(1.0)
+
+
+# World arrangement ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("spans", "shifts"),
+    [
+        (((0.4, 0.5),), (0,)),
+        (((0.1, 0.2), (0.8, 0.9)), (1, 0)),
+        (((0.8, 0.9), (0.1, 0.2)), (0, 1)),
+        (((0.2, 0.3), (0.6, 0.7)), (0, 0)),
+        # Two equally narrow arrangements keep the plain one.
+        (((0.25, 0.25), (0.75, 0.75)), (0, 0)),
+        # The widest gap decides, not the first one.
+        (((0.1, 0.2), (0.3, 0.4), (0.9, 0.95)), (1, 1, 0)),
+        (((0.0, 0.1), (0.35, 0.5), (0.75, 0.9)), (0, 0, 0)),
+        # A long range covers the gap behind a shorter one that starts later.
+        (((0.0, 0.7), (0.1, 0.2), (0.8, 0.9)), (0, 0, 0)),
+        (((0.95, 1.05), (0.01, 0.02)), (0, 1)),
+        # Narrower across the line, but only half a world justifies the change.
+        (((0.1, 0.2), (0.55, 0.6), (0.9, 0.95)), (0, 0, 0)),
+        (((0.02, 0.03), (0.5, 0.55), (0.98, 1.01)), (1, 0, 0)),
+    ],
+)
+def test_ranges_are_arranged_closest_together(
+    spans: tuple[tuple[float, float], ...], shifts: tuple[int, ...]
+) -> None:
+    assert whole_world_shifts(spans) == shifts
+
+
+@pytest.mark.parametrize(
+    ("span", "edge"),
+    [
+        ((0.2, 0.9), 0.0),
+        ((0.2, 1.0), 0.0),
+        ((0.9, 1.1), 0.5),
+        ((1.0, 1.2), 0.6),
+        ((1.1, 1.3), 0.0),
+        # Wider than the world: the range still starts at the edge.
+        ((0.2, 1.6), 0.2),
+    ],
+)
+def test_world_edge_is_opposite_of_the_range(
+    span: tuple[float, float], edge: float
+) -> None:
+    assert world_left_edge(*span) == pytest.approx(edge)
+
+
+def test_track_around_the_globe_stays_one_line() -> None:
+    longitudes = [float(value) for value in range(100, 180, 40)]
+    longitudes += [-180.0, -140.0, -100.0, -60.0, -20.0, 20.0, 60.0, 100.0, 140.0]
+    source = Path("sail.json")
+    points = tuple(TrackPoint(0.0, value) for value in longitudes)
+    track = ActivityTrack("sail", "sail", source, points)
+
+    segment = prepare_tracks((track,), 1e9)[0].segments[0]
+
+    assert segment[0].x == pytest.approx(world_x(100.0))
+    assert segment[-1].x == pytest.approx(world_x(500.0))
+    viewport = fit_projected_viewport(segment[0].x, segment[-1].x, 0.5, 0.5, 800, 500)
+    assert viewport.world_left == segment[0].x
+
+
+def test_moving_the_world_edge_keeps_the_place() -> None:
+    view = Viewport(ProjectedPoint(0.1, 0.4), 1_000.0, 800, 500)
+
+    moved = view.with_world_left(0.5)
+
+    assert moved == Viewport(ProjectedPoint(1.1, 0.4), 1_000.0, 800, 500, 0.5)
+    assert moved.with_world_left(0.0).center.x == pytest.approx(0.1)
+    assert view.with_world_left(0.05).center == view.center
+
+
+# Merging and fitting -------------------------------------------------------
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_tracks_on_both_sides_of_the_line_fit_together(order: int) -> None:
+    tracks = (activity("w", *BEFORE_LINE), activity("e", *AFTER_LINE))[::order]
+
+    bounds = merged(*tracks)
+
+    assert bounds.min_x == pytest.approx(world_x(179.96))
+    assert bounds.max_x == pytest.approx(world_x(180.03))
+
+
+def test_crossing_track_merges_with_neighbours_on_both_sides() -> None:
+    bounds = merged(
+        activity("e", *AFTER_LINE),
+        activity("x", *CROSSING),
+        activity("w", *BEFORE_LINE),
+    )
+
+    assert bounds.min_x == pytest.approx(world_x(179.96))
+    assert bounds.max_x == pytest.approx(world_x(180.03))
+
+
+@pytest.mark.parametrize(
+    "longitudes",
+    [(13.0, 14.0), (-120.0, 10.0), (-118.0, 10.0, 151.0), (-89.0, 90.0)],
+)
+def test_merged_bounds_stay_plain_when_the_line_is_not_inside(
+    longitudes: tuple[float, ...],
+) -> None:
+    tracks = prepared(
+        *(activity(str(x), x, x + STEP, x + 2 * STEP) for x in longitudes)
+    )
+
+    bounds = combined_projected_bounds(tracks)
+
+    assert bounds == ProjectedBounds(
+        min(track.bounds.min_x for track in tracks),
+        max(track.bounds.max_x for track in tracks),
+        min(track.bounds.min_y for track in tracks),
+        max(track.bounds.max_y for track in tracks),
+    )
+
+
+def test_pacific_archive_fits_the_narrower_side() -> None:
+    bounds = merged(
+        activity("japan", 140.0, 140.002, 140.004),
+        activity("california", -120.0, -119.998, -119.996),
+    )
+
+    assert bounds.min_x == pytest.approx(world_x(140.0))
+    assert bounds.max_x == pytest.approx(world_x(240.004))
+
+
+def test_reset_view_fits_a_crossing_track_like_its_twin(canvas: MapCanvas) -> None:
+    canvas.set_tracks((activity("a", *(value - 90.0 for value in CROSSING)),))
+    twin = canvas.viewport
+
+    canvas.set_tracks((activity("a", *CROSSING),))
+
+    assert canvas.viewport.zoom == pytest.approx(twin.zoom)
+    middle = canvas.viewport.screen_to_world(ScreenPoint(400.0, 250.0))
+    assert middle.x == pytest.approx(1.0)
+
+
+# Tiles and painting --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "longitudes",
+    [
+        CROSSING,
+        # Entirely on one side, but the line is inside the padding of the view.
+        tuple(value + 0.012 for value in CROSSING[:9]),
+        tuple(value - 0.008 for value in CROSSING[:9]),
+    ],
+)
+def test_tiles_are_visible_on_both_sides_of_the_line(
+    canvas: MapCanvas, longitudes: tuple[float, ...]
+) -> None:
+    canvas.set_tracks((activity("a", *longitudes),))
+
+    tiles = visible_tiles(canvas.viewport)
+
+    count = 2 ** tiles[0].zoom
+    assert {tile.x for tile in tiles} >= {count - 1, count}
+    assert {tile.source.x for tile in tiles} >= {count - 1, 0}
+    assert all(0 <= tile.source.x < count for tile in tiles)
+
+
+def test_painted_track_is_continuous_over_tiles_on_both_sides(
+    canvas: MapCanvas, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    canvas.set_tracks((activity("a", *CROSSING),))
+    canvas.set_tile_layer_enabled(True)
+    canvas.set_tile_opacity(100)
+    looked_up: list[TileCoordinate] = []
+    pixmap = QPixmap(8, 8)
+    pixmap.fill(QColor(TILE_COLOR))
+
+    def tile_pixmap(coordinate: TileCoordinate) -> QPixmap:
+        looked_up.append(coordinate)
+        return pixmap
+
+    monkeypatch.setattr(canvas, "_tile_pixmap", tile_pixmap)
+    monkeypatch.setattr(canvas, "_request_tile", lambda _: None)
+
+    image = rendered(canvas)
+
+    assert canvas.visible_track_count == canvas.path_draw_call_count == 1
+    assert canvas.selected_point_count >= 2
+    columns = track_columns(image)
+    # 12 percent padding on both sides, and no hole at the line in the middle.
+    assert columns[0] == pytest.approx(96, abs=3)
+    assert columns[-1] == pytest.approx(704, abs=3)
+    assert columns == list(range(columns[0], columns[-1] + 1))
+    for column in range(0, 800, 20):
+        assert image.pixelColor(column, 60) == QColor(TILE_COLOR)
+    zoom = looked_up[0].zoom
+    assert {0, 2**zoom - 1} <= {tile.x for tile in looked_up}
+    assert all(0 <= tile.x < 2**zoom for tile in looked_up)
+
+
+def test_tracks_on_both_sides_are_painted_and_named(canvas: MapCanvas) -> None:
+    canvas.set_tracks((activity("e", *AFTER_LINE), activity("w", *BEFORE_LINE)))
+    canvas.set_track_names_visible(True)
+
+    columns = track_columns(rendered(canvas))
+
+    assert canvas.visible_track_count == canvas.path_draw_call_count == 2
+    # West of the line on the left, east of it on the right, a gap in between.
+    assert min(columns) == pytest.approx(96, abs=3)
+    assert max(columns) == pytest.approx(704, abs=3)
+    assert not [column for column in columns if 200 < column < 500]
+
+
+def test_markers_of_a_pacific_archive_are_painted_on_both_sides(
+    canvas: MapCanvas,
+) -> None:
+    canvas.set_tracks(
+        (
+            activity("japan", 140.0, 140.002, 140.004, latitude=0.0),
+            activity("california", -120.0, -119.998, -119.996, latitude=0.0),
+        )
+    )
+
+    columns = track_columns(rendered(canvas))
+
+    assert canvas.visible_track_count == 2
+    assert min(columns) == pytest.approx(96, abs=5)
+    assert max(columns) == pytest.approx(704, abs=5)
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_culling_works_on_either_side_of_the_line(canvas: MapCanvas, side: int) -> None:
+    canvas.set_tracks((activity("e", *AFTER_LINE), activity("w", *BEFORE_LINE)))
+
+    canvas.viewport = canvas.viewport.zoom_at(
+        4.0, ScreenPoint(400.0 + side * 400.0, 250.0)
+    )
+    columns = track_columns(rendered(canvas))
+
+    assert canvas.visible_track_count == 1
+    assert columns
+
+
+def test_dragging_crosses_the_line_without_a_jump(canvas: MapCanvas) -> None:
+    canvas.set_tracks((activity("a", *CROSSING),))
+    fitted = canvas.viewport
+
+    for distance in (300.0, -600.0):
+        before = canvas.viewport
+        drag_canvas(canvas, QPointF(400.0, 250.0), QPointF(400.0 + distance, 250.0))
+        moved = (canvas.viewport.center.x - before.center.x) * fitted.zoom
+        assert moved == pytest.approx(-distance)
+        assert track_columns(rendered(canvas))
+
+
+def test_world_edge_moves_away_from_the_fitted_tracks(canvas: MapCanvas) -> None:
+    canvas.set_tracks((activity("a", *CROSSING),))
+    middle = canvas.viewport.center.x
+
+    west = canvas.viewport.pan(1e12, 0.0)
+    east = canvas.viewport.pan(-1e12, 0.0)
+
+    assert west.center.x == pytest.approx(middle - 0.5)
+    assert east.center.x == pytest.approx(middle + 0.5)
+    canvas.resize(700, 500)
+    assert canvas.viewport.world_left == west.world_left
+
+
+def test_new_batch_moves_the_world_edge_without_moving_the_user_view(
+    canvas: MapCanvas,
+) -> None:
+    first, second = activity("e", *AFTER_LINE), activity("w", *BEFORE_LINE)
+    canvas.set_tracks((first,))
+    canvas.viewport_adjusted_by_user = True
+    before = canvas.viewport
+    assert before.world_left == 0.0
+
+    canvas.append_prepared_tracks((second,), prepare_tracks((second,)))
+
+    after = canvas.viewport
+    assert after.world_left > 0.0
+    assert after.zoom == before.zoom
+    assert after.center.x == pytest.approx(before.center.x + 1.0)
+    assert track_columns(rendered(canvas))
+
+
+def test_new_batch_without_visible_tracks_keeps_the_view(canvas: MapCanvas) -> None:
+    canvas.viewport_adjusted_by_user = True
+    before = canvas.viewport
+
+    canvas.append_prepared_tracks((), ())
+
+    assert canvas.viewport == before
+
+
+def test_background_is_cut_at_the_edges_of_the_moved_world(canvas: MapCanvas) -> None:
+    canvas.set_tracks((activity("a", *CROSSING),))
+    canvas.viewport = replace(canvas.viewport, zoom=400.0)
+    canvas.set_tile_layer_enabled(True)
+    canvas.set_tile_opacity(100)
+    pixmap = QPixmap(8, 8)
+    pixmap.fill(QColor(TILE_COLOR))
+    for column in (0, 1):
+        for row in (0, 1):
+            canvas.tile_pixmaps[TileCoordinate(1, column, row)] = pixmap
+            canvas.tile_refresh_attempted[TileCoordinate(1, column, row)] = None
+
+    image = rendered(canvas)
+
+    # The world is 400 pixels wide and centered on the line.
+    covered = [
+        column
+        for column in range(800)
+        if image.pixelColor(column, 200) == QColor(TILE_COLOR)
+    ]
+    assert covered[0] == pytest.approx(200, abs=1)
+    assert covered[-1] == pytest.approx(599, abs=1)
+    # Neither grid lines nor land reach the empty area beside the world.
+    for row in range(0, 500, 5):
+        colors = {image.pixelColor(column, row).rgba() for column in range(199)}
+        assert len(colors) == 1
+
+
+def test_cached_snapshot_keeps_the_crossing_geometry(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ACTIVITY_MAP_PREPARED_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("ACTIVITY_MAP_DISABLE_PREPARED_CACHE", raising=False)
+    dataset = tmp_path / "dataset"
+    dataset.mkdir()
+    polyline = [
+        {"lat": point.latitude, "lon": point.longitude}
+        for point in activity("a", *CROSSING).points
+    ]
+    (dataset / "a.json").write_text(
+        json.dumps({"geoPolylineDTO": {"polyline": polyline}}), encoding="utf-8"
+    )
+
+    fresh = load_and_prepare_directory(dataset)
+    cached = load_and_prepare_directory(dataset)
+
+    assert cached == fresh
+    assert cached.render_tracks[0].bounds.max_x == pytest.approx(world_x(180.01))
+    stored = cached.report.tracks[0].bounds
+    assert stored is not None
+    assert stored.max_longitude == pytest.approx(180.01)
+    assert len(list((tmp_path / "cache").glob("*.bin"))) == 1
+
+
+def test_ordinary_view_is_not_shifted(canvas: MapCanvas) -> None:
+    canvas.set_tracks((activity("a", 13.0, 13.002, 13.004, latitude=52.0),))
+
+    assert canvas.viewport.world_left == 0.0
+    center = project_point(TrackPoint(52.0, 13.002))
+    assert canvas.viewport.center.x == pytest.approx(center.x)
+    assert all(tile.source is tile for tile in visible_tiles(canvas.viewport))

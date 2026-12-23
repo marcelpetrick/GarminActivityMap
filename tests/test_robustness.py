@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 from datetime import date
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -148,16 +149,16 @@ def test_utc_day_is_used_without_a_local_start(tmp_path: Path) -> None:
     assert track.start_date == date(2025, 12, 31)
 
 
-def test_track_across_the_antimeridian_is_split_without_a_world_wide_line() -> None:
+def test_track_across_the_antimeridian_is_one_line_without_a_world_wide_step() -> None:
     points = tuple(
         TrackPoint(-17.0, longitude)
         for longitude in (179.998, 179.999, -179.999, -179.998)
     )
     track = prepare_tracks((ActivityTrack("1", "Fiji", Path("f.json"), points),))[0]
 
-    assert [len(segment) for segment in track.segments] == [2, 2]
-    for segment in track.segments:
-        assert abs(segment[0].x - segment[1].x) < 0.001
+    assert [len(segment) for segment in track.segments] == [4]
+    for start, end in pairwise(track.segments[0]):
+        assert 0.0 < end.x - start.x < 0.001
     assert min(track.marker.x, 1.0 - track.marker.x) < 0.001
     assert track.marker.y == pytest.approx(project_point(points[0]).y)
 

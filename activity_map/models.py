@@ -15,6 +15,8 @@ class TrackPoint:
 
 @dataclass(frozen=True, slots=True)
 class TrackBounds:
+    """Geographic extent; across the antimeridian the east edge exceeds 180."""
+
     min_latitude: float
     max_latitude: float
     min_longitude: float

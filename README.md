@@ -42,28 +42,28 @@ The tracks in this screenshot are synthetic.
 
 **Note: project is generated with AI.**
 
-- Version: `0.0.128`
+- Version: `0.0.129`
 - Runtime: Python 3.14 (the version used for development, the local pipeline, and CI)
 
 ## Project Size
 
 <!-- project-metrics:start -->
 
-Measured for version `0.0.128` with `python scripts/project_metrics.py`.
+Measured for version `0.0.129` with `python scripts/project_metrics.py`.
 
 | Area | Files | Lines | Code lines | Classes | Functions |
 |---|---:|---:|---:|---:|---:|
-| Application (activity_map) | 18 | 4,199 | 3,624 | 30 | 268 |
+| Application (activity_map) | 18 | 4,446 | 3,832 | 30 | 286 |
 | Exporter (garmin_export) | 7 | 1,564 | 1,356 | 11 | 75 |
-| Tests | 56 | 14,371 | 11,458 | 48 | 942 |
+| Tests | 57 | 14,959 | 11,887 | 48 | 981 |
 | Benchmarks | 2 | 539 | 469 | 2 | 20 |
 | Tooling scripts | 5 | 679 | 570 | 2 | 41 |
-| **Total** | **88** | **21,352** | **17,477** | **93** | **1346** |
+| **Total** | **89** | **22,187** | **18,114** | **93** | **1403** |
 
 | Property | Value |
 |---|---|
-| Test functions | 623 |
-| Test cases collected by pytest | 1245 |
+| Test functions | 654 |
+| Test cases collected by pytest | 1300 |
 | Coverage threshold | 99% of lines and 99% of branches, each enforced |
 | Mutation score threshold | 80% enforced before every release |
 | Quality gates | 12 in `localPipeline.sh` |
@@ -77,11 +77,11 @@ Largest modules:
 
 | Module | Lines |
 |---|---:|
-| `activity_map/widgets.py` | 1,389 |
+| `activity_map/widgets.py` | 1,445 |
 | `garmin_export/cli.py` | 1,059 |
-| `activity_map/loader.py` | 728 |
+| `activity_map/loader.py` | 729 |
 | `activity_map/prepared_cache.py` | 429 |
-| `activity_map/render.py` | 332 |
+| `activity_map/render.py` | 408 |
 
 <!-- project-metrics:end -->
 
@@ -274,7 +274,7 @@ data/
 Controls:
 
 - Open Directory: choose a folder containing exported Garmin JSON files.
-- Reset View: fit the visible map back to the loaded tracks.
+- Reset View: fit the visible map back to the loaded tracks. Tracks across longitude 180, or close to it on both sides, are shown together.
 - Track Color: choose one shared color for all rendered activity tracks.
 - Track opacity: make individual routes lighter or stronger.
 - Show track names: draw each Garmin activity name near its rendered track.

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
+from itertools import accumulate
 
 from .models import TrackPoint
 
@@ -26,6 +27,8 @@ class ScreenPoint:
 
 @dataclass(frozen=True, slots=True)
 class GeoBounds:
+    """Geographic extent; across the antimeridian the east edge exceeds 180."""
+
     min_latitude: float
     max_latitude: float
     min_longitude: float
@@ -41,10 +44,17 @@ class GeoBounds:
 
 @dataclass(frozen=True, slots=True)
 class Viewport:
+    """A view of one world whose left edge lies at the projected x `world_left`.
+
+    The edge is the antimeridian at 0 unless the fitted tracks cross it. Then it
+    lies on the far side of the globe and x keeps growing beyond 1.
+    """
+
     center: ProjectedPoint
     zoom: float
     width: int
     height: int
+    world_left: float = 0.0
 
     def world_to_screen(self, point: ProjectedPoint) -> ScreenPoint:
         return ScreenPoint(
@@ -59,14 +69,12 @@ class Viewport:
         )
 
     def pan(self, delta_x: float, delta_y: float) -> Viewport:
-        return Viewport(
+        return replace(
+            self,
             center=ProjectedPoint(
-                x=clamp_world(self.center.x - delta_x / self.zoom),
+                x=self.clamp_x(self.center.x - delta_x / self.zoom),
                 y=clamp_world(self.center.y - delta_y / self.zoom),
             ),
-            zoom=self.zoom,
-            width=self.width,
-            height=self.height,
         )
 
     def zoom_at(self, factor: float, anchor: ScreenPoint) -> Viewport:
@@ -76,14 +84,29 @@ class Viewport:
             x=anchor_world.x - (anchor.x - self.width / 2.0) / new_zoom,
             y=anchor_world.y - (anchor.y - self.height / 2.0) / new_zoom,
         )
-        return Viewport(
+        return replace(
+            self,
             center=ProjectedPoint(
-                x=clamp_world(new_center.x),
+                x=self.clamp_x(new_center.x),
                 y=clamp_world(new_center.y),
             ),
             zoom=new_zoom,
-            width=self.width,
-            height=self.height,
+        )
+
+    def clamp_x(self, x: float) -> float:
+        return clamp(x, self.world_left, self.world_left + 1.0)
+
+    def with_world_left(self, world_left: float) -> Viewport:
+        """Move the edge of the world and keep showing the same place."""
+        turns = math.floor(self.center.x - world_left)
+        return replace(self.shifted(turns), world_left=world_left)
+
+    def shifted(self, worlds: int) -> Viewport:
+        """Return the view that shows geometry whole worlds further east."""
+        return replace(
+            self,
+            center=ProjectedPoint(self.center.x - worlds, self.center.y),
+            world_left=self.world_left - worlds,
         )
 
 
@@ -202,12 +225,58 @@ def coordinate_bounds(points: Iterable[TrackPoint]) -> GeoBounds | None:
     point_list = list(points)
     if not point_list:
         return None
+    longitudes = continuous_longitudes(point_list)
     return GeoBounds(
         min_latitude=min(point.latitude for point in point_list),
         max_latitude=max(point.latitude for point in point_list),
-        min_longitude=min(point.longitude for point in point_list),
-        max_longitude=max(point.longitude for point in point_list),
+        min_longitude=min(longitudes),
+        max_longitude=max(longitudes),
     )
+
+
+def continuous_longitudes(points: Sequence[TrackPoint]) -> list[float]:
+    """Return longitudes that exceed 180 where that makes their range narrower."""
+    longitudes = [point.longitude for point in points]
+    spread = max(longitudes) - min(longitudes)
+    if spread <= 180.0:
+        return longitudes
+    eastward = [value + 360.0 if value < 0.0 else value for value in longitudes]
+    return eastward if max(eastward) - min(eastward) < spread else longitudes
+
+
+def whole_world_shifts(spans: Sequence[tuple[float, float]]) -> tuple[int, ...]:
+    """Return the shift of each x range that brings all of them closest together.
+
+    The ranges lie on a circle. Their union starts behind the widest gap, and
+    every range west of that start moves one world to the east. Nothing moves
+    unless a range crosses the antimeridian or the union then fits into half of
+    the world, so a worldwide archive keeps the familiar map.
+    """
+    ordered = sorted(spans)
+    ends = [end for _start, end in ordered]
+    furthest_from = list(accumulate(reversed(ends), max))[::-1]
+    furthest_before = [-math.inf, *accumulate(ends[:-1], max)]
+    widths = [
+        max(unmoved, moved + 1.0) - start
+        for (start, _end), unmoved, moved in zip(
+            ordered, furthest_from, furthest_before, strict=True
+        )
+    ]
+    narrowest = min(widths)
+    crossing = max(ends) > 1.0
+    # The tolerance keeps equally wide arrangements from depending on rounding.
+    if narrowest > widths[0] - 1e-9 or not (crossing or narrowest <= 0.5):
+        return (0,) * len(spans)
+    union_start = ordered[widths.index(narrowest)][0]
+    return tuple(int(start < union_start) for start, _end in spans)
+
+
+def world_left_edge(min_x: float, max_x: float) -> float:
+    """Return the left edge of the world that shows an x range in one piece."""
+    if not min_x <= 1.0 < max_x:
+        return 0.0
+    # The far side of the globe, but never inside a range wider than the world.
+    return min((min_x + max_x) / 2.0 - 0.5, min_x)
 
 
 def fit_viewport(
@@ -228,6 +297,8 @@ def fit_viewport(
         project_point(TrackPoint(bounds.min_latitude, bounds.min_longitude)),
         project_point(TrackPoint(bounds.max_latitude, bounds.max_longitude)),
     ]
+    if bounds.min_longitude <= 180.0 < bounds.max_longitude:
+        corners[1] = ProjectedPoint(corners[1].x + 1.0, corners[1].y)
     min_x = min(point.x for point in corners)
     max_x = max(point.x for point in corners)
     min_y = min(point.y for point in corners)
@@ -257,14 +328,26 @@ def fit_projected_viewport(
     padded_width = max(width * (1.0 - padding_ratio * 2.0), 1.0)
     padded_height = max(height * (1.0 - padding_ratio * 2.0), 1.0)
 
+    zoom = clamp_zoom(min(padded_width / span_x, padded_height / span_y))
+    center_x = (min_x + max_x) / 2.0
+    half_view = width / zoom / 2.0
+    if center_x < half_view < 0.25:
+        # Show the map on the other side of a line that is this close.
+        center_x += 1.0
+        max_x = center_x + half_view
+        min_x = center_x - half_view
+    elif half_view < 0.25 and max_x <= 1.0:
+        max_x = max(max_x, center_x + half_view)
+    world_left = world_left_edge(min_x, max_x)
     return Viewport(
         center=ProjectedPoint(
-            x=clamp_world((min_x + max_x) / 2.0),
+            x=clamp(center_x, world_left, world_left + 1.0),
             y=clamp_world((min_y + max_y) / 2.0),
         ),
-        zoom=clamp_zoom(min(padded_width / span_x, padded_height / span_y)),
+        zoom=zoom,
         width=width,
         height=height,
+        world_left=world_left,
     )
 
 

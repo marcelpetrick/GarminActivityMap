@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .dates import parse_date_text
-from .geo import haversine_distance_meters
+from .geo import continuous_longitudes, haversine_distance_meters
 from .models import (
     ActivityTrack,
     LoadReport,
@@ -565,11 +565,12 @@ def track_duration_seconds(points: Sequence[TrackPoint]) -> float | None:
 def track_bounds(points: Sequence[TrackPoint]) -> TrackBounds | None:
     if not points:
         return None
+    longitudes = continuous_longitudes(points)
     return TrackBounds(
         min_latitude=min(point.latitude for point in points),
         max_latitude=max(point.latitude for point in points),
-        min_longitude=min(point.longitude for point in points),
-        max_longitude=max(point.longitude for point in points),
+        min_longitude=min(longitudes),
+        max_longitude=max(longitudes),
     )
 
 

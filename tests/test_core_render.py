@@ -410,13 +410,24 @@ def test_split_measures_unvalidated_steps() -> None:
     assert segment_lengths(track, math.nextafter(longest, 0.0)) == [2, 2]
 
 
-@pytest.mark.parametrize(("longitude", "expected"), [(90.0, [4]), (91.0, [2, 2])])
-def test_split_breaks_steps_wider_than_half_the_world(
-    longitude: float, expected: list[int]
+@pytest.mark.parametrize(
+    ("longitude", "columns"),
+    [
+        (90.0, (91.0, 90.0, 270.0, 271.0)),
+        # Wider than half the world: the short way leads across the antimeridian.
+        (91.0, (451.0, 450.0, 271.0, 272.0)),
+    ],
+)
+def test_split_takes_the_short_way_around_the_world(
+    longitude: float, columns: tuple[float, ...]
 ) -> None:
     track = equator_track("a", -89.0, -90.0, longitude, longitude + 1.0)
 
-    assert segment_lengths(track, math.inf) == expected
+    segments = render.split_projected_segments(track, math.inf)
+
+    assert [[point.x for point in segment] for segment in segments] == [
+        pytest.approx([column / 360.0 for column in columns])
+    ]
 
 
 def test_projected_bounds_cover_every_segment() -> None:

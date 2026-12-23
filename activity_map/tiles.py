@@ -38,6 +38,12 @@ class TileCoordinate:
     x: int
     y: int
 
+    @property
+    def source(self) -> TileCoordinate:
+        """The provider's tile for a column beyond the antimeridian."""
+        column = self.x % 2**self.zoom
+        return self if column == self.x else TileCoordinate(self.zoom, column, self.y)
+
 
 @dataclass(frozen=True, slots=True)
 class TileBounds:
@@ -268,9 +274,13 @@ def visible_tiles(viewport: Viewport) -> tuple[TileCoordinate, ...]:
     bottom_right = viewport.screen_to_world(
         ScreenPoint(float(viewport.width), float(viewport.height))
     )
-    min_x = max(0, math.floor(min(top_left.x, bottom_right.x) * tile_count))
+    # Columns keep counting beyond the antimeridian; `source` wraps them.
+    min_x = max(
+        math.floor(viewport.world_left * tile_count),
+        math.floor(min(top_left.x, bottom_right.x) * tile_count),
+    )
     max_x = min(
-        tile_count - 1,
+        math.ceil((viewport.world_left + 1.0) * tile_count) - 1,
         math.floor(max(top_left.x, bottom_right.x) * tile_count),
     )
     min_y = max(0, math.floor(min(top_left.y, bottom_right.y) * tile_count))

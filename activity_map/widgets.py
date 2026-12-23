@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import os
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from html import escape
 from pathlib import Path
@@ -54,6 +55,7 @@ from . import __version__
 from .dates import format_date, parse_date_text
 from .filters import track_date_span, tracks_in_range
 from .geo import (
+    ProjectedPoint,
     ScreenPoint,
     Viewport,
     choose_scale_bar,
@@ -62,6 +64,7 @@ from .geo import (
     format_scale_distance,
     latitude_from_projected_y,
     project_point,
+    world_left_edge,
 )
 from .loader import LoadCancelled
 from .loading import PreparedLoad, load_and_prepare_directory
@@ -89,7 +92,7 @@ from .replay import (
     tracks_until,
 )
 from .settings import SettingsStore
-from .spatial import TrackSpatialIndex, viewport_bounds
+from .spatial import TrackSpatialIndex, visible_tracks, world_shift
 from .tiles import (
     OSM_ATTRIBUTION,
     TileCache,
@@ -217,6 +220,7 @@ class MapCanvas(QWidget):
         self.spatial_index.extend(render_tracks)
         self.refresh_date_filter()
         if self.viewport_adjusted_by_user:
+            self.move_world_edge()
             self.update()
         else:
             self.reset_view()
@@ -290,6 +294,16 @@ class MapCanvas(QWidget):
             )
         self.update()
 
+    def move_world_edge(self) -> None:
+        """Show new tracks across the antimeridian without moving the view."""
+        bounds = combined_projected_bounds(self.filtered_render_tracks())
+        if bounds is None:
+            return
+        world_left = world_left_edge(bounds.min_x, bounds.max_x)
+        if world_left != self.viewport.world_left:
+            self.finish_gesture()
+            self.viewport = self.viewport.with_world_left(world_left)
+
     def set_track_opacity(self, value: int) -> None:
         self.finish_gesture()
         self.track_opacity = value / 100.0
@@ -319,9 +333,8 @@ class MapCanvas(QWidget):
 
     def resizeEvent(self, event: QResizeEvent | None) -> None:
         self.finish_gesture()
-        self.viewport = Viewport(
-            center=self.viewport.center,
-            zoom=self.viewport.zoom,
+        self.viewport = replace(
+            self.viewport,
             width=max(self.width(), 1),
             height=max(self.height(), 1),
         )
@@ -388,7 +401,7 @@ class MapCanvas(QWidget):
         self._draw_backdrop(painter)
         self._draw_tiles(painter)
         visible_indexes = self.selected_indexes(
-            self.spatial_index.query(viewport_bounds(self.viewport))
+            visible_tracks(self.spatial_index, self.viewport)
             if self.render_tracks
             else ()
         )
@@ -430,9 +443,30 @@ class MapCanvas(QWidget):
         painter.restore()
         return True
 
+    def _world_views(self) -> tuple[Viewport, ...]:
+        """Return one view for each side of the antimeridian in the shown world."""
+        if self.viewport.world_left <= 0.0:
+            return (self.viewport,)
+        return self.viewport, self.viewport.shifted(1)
+
+    def _clip_to_world(self, painter: QPainter) -> None:
+        """Cut layers that are painted for both sides at the edges of the world."""
+        world_left = self.viewport.world_left
+        if world_left <= 0.0:
+            return
+        edge = self.viewport.world_to_screen(ProjectedPoint(world_left, 0.0)).x
+        left = max(edge, 0.0)
+        right = min(edge + self.viewport.zoom, float(self.width()))
+        painter.setClipRect(QRectF(left, 0.0, right - left, float(self.height())))
+
     def _draw_backdrop(self, painter: QPainter) -> None:
+        for view in self._world_views():
+            self._draw_backdrop_side(painter, view)
+
+    def _draw_backdrop_side(self, painter: QPainter, view: Viewport) -> None:
         painter.save()
-        painter.setWorldTransform(viewport_transform(self.viewport))
+        self._clip_to_world(painter)
+        painter.setWorldTransform(viewport_transform(view))
         grid_pen = QPen(GRID, 1)
         grid_pen.setCosmetic(True)
         painter.setPen(grid_pen)
@@ -444,13 +478,12 @@ class MapCanvas(QWidget):
         painter.restore()
 
         painter.save()
+        self._clip_to_world(painter)
         painter.setBrush(LAND)
         painter.setPen(Qt.PenStyle.NoPen)
         for rect in rough_land_rects():
-            top_left = self.viewport.world_to_screen(
-                project_point(TrackPoint(rect[1], rect[0]))
-            )
-            bottom_right = self.viewport.world_to_screen(
+            top_left = view.world_to_screen(project_point(TrackPoint(rect[1], rect[0])))
+            bottom_right = view.world_to_screen(
                 project_point(TrackPoint(rect[3], rect[2]))
             )
             painter.drawRoundedRect(
@@ -467,8 +500,10 @@ class MapCanvas(QWidget):
         if not self.tile_layer_enabled:
             return
         painter.save()
+        self._clip_to_world(painter)
         painter.setOpacity(self.tile_opacity)
-        for coordinate in visible_tiles(self.viewport):
+        for position in visible_tiles(self.viewport):
+            coordinate = position.source
             pixmap = self._tile_pixmap(coordinate)
             if pixmap is None:
                 self._request_tile(coordinate)
@@ -479,7 +514,7 @@ class MapCanvas(QWidget):
             ):
                 self._remember_tile_state(self.tile_refresh_attempted, coordinate)
                 self._request_tile(coordinate)
-            bounds = tile_bounds(coordinate)
+            bounds = tile_bounds(position)
             top_left = self.viewport.world_to_screen(bounds.top_left)
             bottom_right = self.viewport.world_to_screen(bounds.bottom_right)
             painter.drawPixmap(
@@ -577,6 +612,25 @@ class MapCanvas(QWidget):
         )
         painter.restore()
 
+    def _placed_tracks(
+        self,
+        visible_indexes: tuple[int, ...],
+    ) -> Iterator[tuple[Viewport, tuple[int, ...]]]:
+        """Group tracks by the view that shows them on their side of the line."""
+        views = self._world_views()
+        if len(views) == 1:
+            yield self.viewport, visible_indexes
+            return
+        for worlds, view in enumerate(views):
+            yield (
+                view,
+                tuple(
+                    index
+                    for index in visible_indexes
+                    if world_shift(self.render_tracks[index], self.viewport) == worlds
+                ),
+            )
+
     def _draw_tracks(
         self,
         painter: QPainter,
@@ -592,7 +646,6 @@ class MapCanvas(QWidget):
         painter.setPen(pen)
         self.last_path_draw_calls = 0
         if self.viewport.zoom > MARKER_MAX_ZOOM:
-            painter.setWorldTransform(viewport_transform(self.viewport))
             selection = select_lod(
                 self.render_tracks,
                 visible_indexes,
@@ -600,21 +653,23 @@ class MapCanvas(QWidget):
             )
             self.last_selected_point_count = selection.point_count
             self.last_lod_tolerance = selection.tolerance_world
-            for index in visible_indexes:
-                paths = self.retained_track_paths[index]
-                painter.drawPath(paths.path_for(selection.level_index))
-                self.last_path_draw_calls += 1
+            for view, indexes in self._placed_tracks(visible_indexes):
+                painter.setWorldTransform(viewport_transform(view))
+                for index in indexes:
+                    paths = self.retained_track_paths[index]
+                    painter.drawPath(paths.path_for(selection.level_index))
+                    self.last_path_draw_calls += 1
         else:
             self.last_selected_point_count = len(visible_indexes)
             self.last_lod_tolerance = 0.0
             painter.setBrush(color)
             painter.setPen(Qt.PenStyle.NoPen)
-            for index in visible_indexes:
-                track = self.render_tracks[index]
-                geometry = geometry_for_zoom(track, self.viewport.zoom)
-                for marker in geometry.markers:
-                    screen = self.viewport.world_to_screen(marker)
-                    painter.drawEllipse(QPointF(screen.x, screen.y), 3.0, 3.0)
+            for view, indexes in self._placed_tracks(visible_indexes):
+                for index in indexes:
+                    geometry = geometry_for_zoom(self.render_tracks[index], view.zoom)
+                    for marker in geometry.markers:
+                        screen = view.world_to_screen(marker)
+                        painter.drawEllipse(QPointF(screen.x, screen.y), 3.0, 3.0)
         painter.restore()
 
     def _draw_track_names(
@@ -633,7 +688,8 @@ class MapCanvas(QWidget):
             anchor = track_label_anchor(track)
             if anchor is None:
                 continue
-            screen = self.viewport.world_to_screen(anchor)
+            view = self.viewport.shifted(world_shift(track, self.viewport))
+            screen = view.world_to_screen(anchor)
             text_rect = QRectF(screen.x + 4.0, screen.y - 18.0, 180.0, 16.0)
             label = metrics.elidedText(
                 track.name,
