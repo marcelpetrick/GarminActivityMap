@@ -139,10 +139,11 @@ Repeat loads first validate a lightweight relative-path/size/mtime fingerprint
 and reuse a versioned, compressed binary prepared snapshot when it matches.
 Corrupt, missing, or stale cache entries fall back to the ordinary loader
 without failing the GUI.
-The loader and process-preparation APIs support multiple workers, but measured
-defaults remain one worker because four threads did not improve local SSD JSON
-loading and four processes were slower after serialization. Tile network and
-disk work continues in an independent two-worker pool whose downloads share one
+The loader and process-preparation APIs support multiple workers, but the
+application uses one worker because four threads did not improve local SSD JSON
+loading and four processes were slower after serialization. Tile downloads and
+cache writes continue in an independent two-worker pool, while tiles already on
+disk are read on the GUI thread when first painted. The downloads share one
 pace: up to 24 tiles may start immediately after a pause, and at most five per
 second follow, so a fresh view fills quickly without a sustained burst.
 

@@ -33,7 +33,7 @@
 - Use only synthetic GPS fixtures in tests.
 - The GUI must fail safely on malformed files by reporting skipped files instead of crashing.
 - The map view must support pan, wheel zoom, and visible track rendering before a feature is considered runnable.
-- Map tile features must cache downloaded tiles under ignored local storage and keep tests deterministic by disabling live tile downloads.
+- Map tile features must cache downloaded tiles in the platform cache directory, outside the repository, and keep tests deterministic by disabling live tile downloads.
 - PyQt tests must run with `QT_QPA_PLATFORM=offscreen` in the local pipeline.
 
 ## Quality Gates

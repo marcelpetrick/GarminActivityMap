@@ -67,6 +67,7 @@ The GUI renders tracks only; no heat aggregation or density overlay remains.
 
 5. Modern UI polish [done]
    - Implement the dark analysis workspace, left control rail, compact toolbar, and status badges.
+   - Not built: the toolbar, the badges, and a reload button. The left rail holds the buttons and the status text.
    - Add opacity controls that update rendering without reloading files.
    - Add loading and warning states that stay readable on small and large windows.
    - Add visual regression smoke checks that render the map widget offscreen and verify it is non-empty.
