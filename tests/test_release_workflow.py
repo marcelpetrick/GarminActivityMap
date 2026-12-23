@@ -75,7 +75,7 @@ def test_version_is_checked_before_the_mutation_tests() -> None:
     jobs = workflow_jobs()
     unreleased = "\n    if: needs.version.outputs.released == 'false'\n"
 
-    assert list(jobs) == ["version", "mutation", "release"]
+    assert list(jobs) == ["version", "mutation", "release", "badges"]
     assert "python scripts/check_version.py" in jobs["version"]
     assert "gh release view" in jobs["version"]
     assert needed_jobs(jobs["version"]) == set()
@@ -96,6 +96,8 @@ def test_used_job_outputs_are_declared_and_written() -> None:
     assert used == {
         ("release", "version", "released"),
         ("release", "version", "version"),
+        ("badges", "version", "released"),
+        ("badges", "version", "version"),
     }
     assert "\n        id: check\n" in jobs["version"]
     for output in ("version", "released"):
@@ -135,16 +137,16 @@ def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return bare
 
 
-def publish_badges(checkout: Path, content: str) -> int:
+def publish_badges(checkout: Path, content: str, tag: str) -> int:
     assets = checkout / "release-assets"
-    assets.mkdir()
+    assets.mkdir(exist_ok=True)
     for name in (*BADGES, "SHA256SUMS"):
         (assets / name).write_text(f"{content} {name}\n", encoding="utf-8")
-    script = step_script(workflow_jobs()["release"], "Publish the badge data")
+    script = step_script(workflow_jobs()["badges"], "Publish the badge data")
     result = subprocess.run(
         ["bash", "-e", "-c", script],
         cwd=checkout,
-        env={**os.environ, "TAG": "v0.0.1"},
+        env={**os.environ, "TAG": tag},
         check=False,
     )
     return result.returncode
@@ -160,8 +162,8 @@ def test_badge_data_is_committed_to_its_own_branch(
         git(tmp_path, "clone", "-q", str(origin), str(checkout))
 
     tips = []
-    for checkout in checkouts:
-        assert publish_badges(checkout, checkout.name) == 0
+    for checkout, tag in zip(checkouts, ("v0.0.9", "v0.0.10"), strict=True):
+        assert publish_badges(checkout, checkout.name, tag) == 0
         tips.append(git(origin, "rev-parse", "badges"))
         assert git(origin, "ls-tree", "--name-only", "badges").split() == list(BADGES)
         for name in BADGES:
@@ -176,6 +178,32 @@ def test_badge_data_is_committed_to_its_own_branch(
     assert git(origin, "rev-parse", "master") == master
 
 
+def test_rerun_keeps_badge_data_of_the_same_or_a_newer_release(
+    origin: Path, tmp_path: Path
+) -> None:
+    checkout = tmp_path / "checkout"
+    git(tmp_path, "clone", "-q", str(origin), str(checkout))
+    assert publish_badges(checkout, "old", "v0.0.9") == 0
+    assert publish_badges(checkout, "current", "v0.0.10") == 0
+    tip = git(origin, "rev-parse", "badges")
+
+    for tag in ("v0.0.9", "v0.0.10"):
+        assert publish_badges(checkout, "rerun", tag) == 0
+        assert git(origin, "rev-parse", "badges") == tip
+
+    # A commit made by hand on the branch must not disable the protection.
+    identity = ("-c", "user.name=Test User", "-c", "user.email=test@example.invalid")
+    manual = git(
+        checkout, *identity, "commit-tree", f"{tip}^{{tree}}", "-p", tip, "-m", "fix"
+    )
+    git(checkout, "push", "-q", "origin", f"{manual}:refs/heads/badges")
+    assert publish_badges(checkout, "rerun", "v0.0.9") == 0
+    assert git(origin, "rev-parse", "badges") == manual
+
+    assert publish_badges(checkout, "next", "v0.1.0") == 0
+    assert git(origin, "show", f"badges:{BADGES[0]}") == f"next {BADGES[0]}"
+
+
 def test_badge_data_is_not_published_when_the_remote_is_unreachable(
     origin: Path, tmp_path: Path
 ) -> None:
@@ -183,18 +211,38 @@ def test_badge_data_is_not_published_when_the_remote_is_unreachable(
     git(tmp_path, "clone", "-q", str(origin), str(checkout))
     git(checkout, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
 
-    assert publish_badges(checkout, "new") != 0
+    assert publish_badges(checkout, "new", "v0.0.1") != 0
 
 
 def test_badge_branch_is_pushed_after_publication_without_force() -> None:
-    release = workflow_jobs()["release"]
-    script = step_script(release, "Publish the badge data")
+    jobs = workflow_jobs()
+    script = step_script(jobs["badges"], "Publish the badge data")
 
-    assert release.index("gh release create") < release.index("Publish the badge data")
+    assert "gh release create" in jobs["release"]
+    assert needed_jobs(jobs["badges"]) == {"version", "release"}
     assert re.findall(r"git push.*", script) == [
         'git push origin "${COMMIT}:${BRANCH}"'
     ]
-    assert "cp build/badges/badge-*.json release-assets/" in release
+    assert "cp build/badges/badge-*.json release-assets/" in jobs["release"]
+
+
+def test_badge_job_can_repair_the_badges_of_an_existing_release() -> None:
+    job = workflow_jobs()["badges"]
+
+    # Without a status function, the skipped release job would skip this one too.
+    assert (
+        "\n    if: >-\n"
+        "      !cancelled() && (needs.release.result == 'success' ||\n"
+        "      needs.version.outputs.released == 'true')\n"
+    ) in job
+    assert "\n    permissions:\n      contents: write\n" in job
+    assert "\n      TAG: v${{ needs.version.outputs.version }}\n" in job
+    # The values come from the release, not from a new measurement.
+    assert re.findall(r"gh release .*", job) == [
+        "gh release download \"${TAG}\" --pattern 'badge-*.json' --dir release-assets"
+    ]
+    assert job.index("gh release download") < job.index("git push")
+    assert "download-artifact" not in job
 
 
 def test_readme_badges_read_the_badge_branch() -> None:

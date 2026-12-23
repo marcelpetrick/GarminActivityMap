@@ -182,6 +182,39 @@ jobs:
             --title "Garmin Activity Map ${TAG}" \
             --notes-file release-notes.md
 
+      - name: Upload release assets as a workflow artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-assets
+          path: release-assets/*
+          if-no-files-found: error
+
+  badges:
+    name: Publish the badge data
+    # Separate from the release, so that a rerun can repair the badges of a
+    # release that already exists.
+    needs: [version, release]
+    if: >-
+      !cancelled() && (needs.release.result == 'success' ||
+      needs.version.outputs.released == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      TAG: v${{ needs.version.outputs.version }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Download the badge data of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "${TAG}" --pattern 'badge-*.json' --dir release-assets
+
       - name: Publish the badge data
         # shields.io refuses to read github.com, so release assets cannot feed the
         # badges. It accepts raw.githubusercontent.com, which serves this branch.
@@ -190,22 +223,25 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           BRANCH=refs/heads/badges
+          MESSAGE="chore: update badge data for "
           # Empty on the first run; a failing lookup stops the step.
           PARENT="$(git ls-remote origin "${BRANCH}" | cut -f 1)"
           if [[ -n "${PARENT}" ]]; then
             git fetch origin "${BRANCH}"
             PARENT="$(git rev-parse FETCH_HEAD)"
+            # A rerun of an old workflow must not replace newer values.
+            PUBLISHED="$(git log --format=%s "${PARENT}" | sed -n "s/^${MESSAGE}//p" |
+              sort -V | tail -n 1)"
+            NEWEST="$(printf '%s\n' "${PUBLISHED}" "${TAG}" | sort -V | tail -n 1)"
+            if [[ "${PUBLISHED}" == "${NEWEST}" ]]; then
+              printf 'The badges already show %s; nothing to publish for %s.\n' \
+                "${PUBLISHED}" "${TAG}"
+              exit 0
+            fi
           fi
           TREE="$(for FILE in release-assets/badge-*.json; do
             printf '100644 blob %s\t%s\n' "$(git hash-object -w "${FILE}")" "${FILE##*/}"
           done | git mktree)"
           COMMIT="$(git commit-tree "${TREE}" ${PARENT:+-p "${PARENT}"} \
-            -m "chore: update badge data for ${TAG}")"
+            -m "${MESSAGE}${TAG}")"
           git push origin "${COMMIT}:${BRANCH}"
-
-      - name: Upload release assets as a workflow artifact
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: release-assets
-          path: release-assets/*
-          if-no-files-found: error
