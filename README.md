@@ -42,28 +42,28 @@ The tracks in this screenshot are synthetic.
 
 **Note: project is generated with AI.**
 
-- Version: `0.0.125`
+- Version: `0.0.126`
 - Runtime: Python 3.14 (the version used for development, the local pipeline, and CI)
 
 ## Project Size
 
 <!-- project-metrics:start -->
 
-Measured for version `0.0.125` with `python scripts/project_metrics.py`.
+Measured for version `0.0.126` with `python scripts/project_metrics.py`.
 
 | Area | Files | Lines | Code lines | Classes | Functions |
 |---|---:|---:|---:|---:|---:|
 | Application (activity_map) | 18 | 4,199 | 3,624 | 30 | 268 |
 | Exporter (garmin_export) | 7 | 1,570 | 1,359 | 11 | 76 |
-| Tests | 54 | 14,286 | 11,399 | 48 | 936 |
+| Tests | 55 | 14,327 | 11,427 | 48 | 939 |
 | Benchmarks | 2 | 539 | 469 | 2 | 20 |
 | Tooling scripts | 5 | 679 | 570 | 2 | 41 |
-| **Total** | **86** | **21,273** | **17,421** | **93** | **1341** |
+| **Total** | **87** | **21,314** | **17,449** | **93** | **1344** |
 
 | Property | Value |
 |---|---|
-| Test functions | 622 |
-| Test cases collected by pytest | 1243 |
+| Test functions | 624 |
+| Test cases collected by pytest | 1246 |
 | Coverage threshold | 99% of lines and 99% of branches, each enforced |
 | Mutation score threshold | 80% enforced before every release |
 | Quality gates | 12 in `localPipeline.sh` |
@@ -415,6 +415,10 @@ metrics, and checksums as a public GitHub Release. The measured coverage and
 mutation score are part of that release. The workflow also commits them to the
 generated `badges` branch, which feeds the badges at the top of this file. If publication fails after the tag was pushed, a
 rerun verifies and reuses that tag instead of permanently skipping the release.
+
+Weekly dependency update pull requests, configured in `.github/dependabot.yml`,
+run the same local pipeline as any other pull request. Merging one without a
+version bump publishes nothing; the update ships with the next released version.
 
 Before a major automated operation, create a verified checkpoint and confirm
 the worktree is clean:
