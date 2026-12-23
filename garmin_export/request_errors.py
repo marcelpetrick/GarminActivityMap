@@ -16,7 +16,7 @@ class ExportStopped(RuntimeError):
 
 
 class ExportFailed(RuntimeError):
-    """Login or activity listing failed; a later run may succeed."""
+    """Login, activity listing or a local write failed; a later run may succeed."""
 
 
 def error_chain(exc: BaseException) -> Iterator[BaseException]:

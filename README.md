@@ -42,28 +42,28 @@ The tracks in this screenshot are synthetic.
 
 **Note: project is generated with AI.**
 
-- Version: `0.0.129`
+- Version: `0.0.130`
 - Runtime: Python 3.14 (the version used for development, the local pipeline, and CI)
 
 ## Project Size
 
 <!-- project-metrics:start -->
 
-Measured for version `0.0.129` with `python scripts/project_metrics.py`.
+Measured for version `0.0.130` with `python scripts/project_metrics.py`.
 
 | Area | Files | Lines | Code lines | Classes | Functions |
 |---|---:|---:|---:|---:|---:|
-| Application (activity_map) | 18 | 4,446 | 3,832 | 30 | 286 |
-| Exporter (garmin_export) | 7 | 1,564 | 1,356 | 11 | 75 |
-| Tests | 57 | 14,959 | 11,887 | 48 | 981 |
+| Application (activity_map) | 18 | 4,453 | 3,837 | 30 | 287 |
+| Exporter (garmin_export) | 7 | 1,584 | 1,372 | 11 | 76 |
+| Tests | 58 | 15,396 | 12,225 | 48 | 1010 |
 | Benchmarks | 2 | 539 | 469 | 2 | 20 |
 | Tooling scripts | 5 | 679 | 570 | 2 | 41 |
-| **Total** | **89** | **22,187** | **18,114** | **93** | **1403** |
+| **Total** | **90** | **22,651** | **18,473** | **93** | **1434** |
 
 | Property | Value |
 |---|---|
-| Test functions | 654 |
-| Test cases collected by pytest | 1300 |
+| Test functions | 674 |
+| Test cases collected by pytest | 1326 |
 | Coverage threshold | 99% of lines and 99% of branches, each enforced |
 | Mutation score threshold | 80% enforced before every release |
 | Quality gates | 12 in `localPipeline.sh` |
@@ -77,8 +77,8 @@ Largest modules:
 
 | Module | Lines |
 |---|---:|
-| `activity_map/widgets.py` | 1,445 |
-| `garmin_export/cli.py` | 1,059 |
+| `activity_map/widgets.py` | 1,447 |
+| `garmin_export/cli.py` | 1,079 |
 | `activity_map/loader.py` | 729 |
 | `activity_map/prepared_cache.py` | 429 |
 | `activity_map/render.py` | 408 |
@@ -206,7 +206,9 @@ and future years are skipped, while historical years retain their full range. If
 map is missing recent activities, check that a folder for the current year
 exists under `data/garmin/` and that `status` in its `export-state.json` is
 `complete`. Any other value, together with `stopped_reason` and
-`failure_reasons`, says why the export has to be run again. A `manifest.json`
+`failure_reasons`, says why the export has to be run again. If the output folder
+cannot be written, for example on a full disk, that file may be missing or
+outdated; the last message of the command then names the cause. A `manifest.json`
 may still exist from an earlier successful run.
 
 Before the first Garmin request the script prints the repository path, the
@@ -415,6 +417,8 @@ metrics, and checksums as a public GitHub Release. The measured coverage and
 mutation score are part of that release. The workflow also commits them to the
 generated `badges` branch, which feeds the badges at the top of this file. If publication fails after the tag was pushed, a
 rerun verifies and reuses that tag instead of permanently skipping the release.
+If only the badge update failed, a rerun repeats it with the values stored in
+the release; it never replaces the values of a newer release.
 
 Weekly dependency update pull requests, configured in `.github/dependabot.yml`,
 run the same local pipeline as any other pull request. Merging one without a

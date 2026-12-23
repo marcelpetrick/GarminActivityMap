@@ -403,12 +403,7 @@ def export_activities(
     config: ExportConfig,
     executor: RequestExecutor | None = None,
 ) -> ExportResult:
-    config.output_dir.mkdir(parents=True, exist_ok=True)
-    activity_dir = config.output_dir / "activities"
-    activity_dir.mkdir(exist_ok=True)
-
     exported_at = datetime.now(UTC).replace(microsecond=0).isoformat()
-    started_at = monotonic_seconds()
     progress = ExportProgress(
         started_at=exported_at,
         updated_at=exported_at,
@@ -416,6 +411,29 @@ def export_activities(
     )
     executor = executor or RequestExecutor(config, progress)
     executor.progress = progress
+    try:
+        return run_export(client, config, executor)
+    except OSError as exc:
+        # Request errors are handled per activity, so this is the output folder.
+        failure = ExportFailed(
+            f"Could not write the export to {config.output_dir}: "
+            f"{failure_reason(exc)}. Run the same command again to resume."
+        )
+        record_stopped_export(config, progress, failure, status="failed")
+        raise failure from exc
+
+
+def run_export(
+    client: GarminClient,
+    config: ExportConfig,
+    executor: RequestExecutor,
+) -> ExportResult:
+    config.output_dir.mkdir(parents=True, exist_ok=True)
+    activity_dir = config.output_dir / "activities"
+    activity_dir.mkdir(exist_ok=True)
+
+    progress = executor.progress
+    started_at = monotonic_seconds()
     files: list[str] = []
     skipped_existing_count = 0
     downloaded_count = 0
@@ -521,7 +539,7 @@ def export_activities(
     update_progress(config.output_dir, progress)
     manifest = ExportResult(
         output_dir=str(config.output_dir),
-        exported_at=exported_at,
+        exported_at=progress.started_at,
         activity_count=len(files),
         include_details=config.include_details,
         activity_type=config.activity_type,
@@ -620,7 +638,9 @@ def record_stopped_export(
     progress.stopped_reason = str(exc)
     progress.estimated_completion_at = None
     progress.updated_at = datetime.now(UTC).replace(microsecond=0).isoformat()
-    write_progress(config.output_dir, progress)
+    # The caller reports the failure; an unwritable state file must not hide it.
+    with suppress(OSError):
+        write_progress(config.output_dir, progress)
 
 
 def build_export_plan(
