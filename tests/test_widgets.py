@@ -455,6 +455,7 @@ def test_canvas_renders_tiles_markers_lines_names_and_attribution(
     tile = QPixmap(8, 8)
     tile.fill(QColor("#123456"))
     canvas.tile_pixmaps[coordinate] = tile
+    canvas.tile_refresh_attempted[coordinate] = None
     monkeypatch.setattr(widgets, "visible_tiles", lambda _: (coordinate,))
 
     canvas.viewport = Viewport(ProjectedPoint(0.5, 0.5), 1_000, 800, 500)

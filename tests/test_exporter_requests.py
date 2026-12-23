@@ -274,11 +274,6 @@ def test_retryable_errors(error: Exception, retryable: bool) -> None:
     assert cli.is_retryable_error(error) is retryable
 
 
-def test_rate_limit_errors() -> None:
-    assert cli.is_rate_limit_error(HttpError(429)) is True
-    assert cli.is_rate_limit_error(HttpError(503)) is False
-
-
 @pytest.mark.parametrize(
     ("delay", "jitter", "sleeps"),
     [(3.0, 2.0, [3.5]), (0.0, 2.0, [0.5]), (1.0, 0.0, [1.0]), (0.0, 0.0, [])],

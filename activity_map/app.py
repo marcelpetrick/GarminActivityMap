@@ -38,7 +38,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Visualize local Garmin activity exports on an offline map."
+        description="Visualize local Garmin activity exports on a map."
     )
     parser.add_argument(
         "directory",

@@ -114,7 +114,7 @@ def test_help(
     assert stopped.value.code == 0
     assert " ".join(capsys.readouterr().out.split()) == (
         "usage: map [-h] [--smoke-test] [directory] "
-        "Visualize local Garmin activity exports on an offline map. "
+        "Visualize local Garmin activity exports on a map. "
         "positional arguments: directory Directory containing exported Garmin JSON "
         "files. options: -h, --help show this help message and exit --smoke-test "
         "Create the GUI in offscreen mode and exit without starting the event loop."

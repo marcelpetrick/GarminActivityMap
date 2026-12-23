@@ -168,7 +168,7 @@ def test_wrapped_errors_preserve_status_and_server_cooldown() -> None:
     inner.__context__ = outer  # Malformed exception chains must still terminate.
     assert status_code(outer) == 429
     assert retry_after_seconds(outer) == 120
-    assert cli.is_rate_limit_error(outer)
+    assert cli.is_retryable_error(outer)
     assert not cli.is_retryable_error(HttpFailure(404))
 
 

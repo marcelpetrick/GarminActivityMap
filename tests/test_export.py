@@ -28,7 +28,6 @@ from garmin_export.cli import (
     extract_activity_id,
     format_duration,
     has_detail_payload,
-    is_rate_limit_error,
     is_retryable_error,
     iter_activities,
     load_local_env,
@@ -426,9 +425,9 @@ def test_export_stops_with_pending_work_after_rate_limit_retries_are_exhausted(
     assert not (tmp_path / "manifest.json").exists()
 
 
-def test_is_rate_limit_error_checks_status_code_and_message() -> None:
-    assert is_rate_limit_error(RuntimeError("429 Too Many Requests"))
-    assert not is_rate_limit_error(RuntimeError("temporary network failure"))
+def test_is_retryable_error_checks_type_status_and_message() -> None:
+    assert is_retryable_error(RuntimeError("429 Too Many Requests"))
+    assert is_retryable_error(RuntimeError("temporary network failure"))
     assert is_retryable_error(TimeoutError("timed out"))
     assert is_retryable_error(RuntimeError("503 temporarily unavailable"))
     assert not is_retryable_error(ValueError("invalid payload"))

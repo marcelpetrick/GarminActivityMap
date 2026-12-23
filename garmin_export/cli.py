@@ -958,10 +958,6 @@ def sleep_seconds(delay: float) -> None:
     time.sleep(delay)
 
 
-def is_rate_limit_error(exc: Exception) -> bool:
-    return status_code(exc) == 429
-
-
 def is_retryable_error(exc: Exception) -> bool:
     status = status_code(exc)
     if status is not None:
