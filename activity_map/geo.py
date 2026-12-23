@@ -149,13 +149,18 @@ def choose_scale_bar(
 
 def nice_scale_distances_meters() -> tuple[float, ...]:
     distances: list[float] = []
-    for exponent in range(-1, 8):
+    # From one millimetre, which still fits the map at the maximum zoom.
+    for exponent in range(-6, 8):
         multiplier = 10.0**exponent
         distances.extend(value * multiplier * 1_000.0 for value in (1.0, 2.0, 5.0))
     return tuple(distances)
 
 
 def format_scale_distance(distance_meters: float) -> str:
+    if distance_meters < 1.0:
+        return f"{distance_meters * 100.0:g} cm"
+    if distance_meters < 100.0:
+        return f"{distance_meters:g} m"
     kilometers = distance_meters / 1_000.0
     if kilometers >= 10:
         return f"{kilometers:,.0f} km"

@@ -5,6 +5,7 @@ import math
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
+from itertools import chain, islice
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +56,9 @@ ACTIVITY_SPEED_LIMITS_KMH = (
 DEFAULT_PROGRESS_BATCH_SIZE = 50
 ACTIVITY_CONTROL_FILENAMES = frozenset({"manifest.json", "export-state.json"})
 LOCAL_START_KEY = "startTimeLocal"
+ACTIVITY_ID_KEYS = ("activityId", "activity_id", "id")
 CancellationCheck = Callable[[], bool]
+LoadResult = tuple[ActivityTrack | None, LoadWarning | None]
 
 
 def parser_signature() -> dict[str, object]:
@@ -127,16 +130,17 @@ def load_directory_with_workers(
             warnings=(LoadWarning(root, "Directory does not exist"),),
         )
 
-    files = activity_files(root)
+    copies = group_copies(activity_files(root))
+    files = tuple(chain.from_iterable(copies.values()))
     raise_if_cancelled(cancelled)
     if workers == 1:
-        results: Iterable[tuple[ActivityTrack | None, LoadWarning | None]] = (
+        results: Iterator[LoadResult] = (
             load_activity_result(file_path, max_speed_kmh) for file_path in files
         )
         consume_load_results(
             root,
             len(files),
-            results,
+            unique_results(copies, results),
             tracks,
             warnings,
             progress,
@@ -153,7 +157,7 @@ def load_directory_with_workers(
             consume_load_results(
                 root,
                 len(files),
-                results,
+                unique_results(copies, results),
                 tracks,
                 warnings,
                 progress,
@@ -177,10 +181,45 @@ def load_directory_with_workers(
     )
 
 
+def group_copies(files: Iterable[Path]) -> dict[str, list[Path]]:
+    """Bring files with the same name together, in the order of their first one."""
+    copies: dict[str, list[Path]] = {}
+    for file_path in files:
+        copies.setdefault(file_path.stem, []).append(file_path)
+    return copies
+
+
+def unique_results(
+    copies: Mapping[str, Sequence[Path]],
+    results: Iterator[LoadResult],
+) -> Iterator[LoadResult]:
+    """Drop repeated activities from results that follow the order of the copies.
+
+    The exporter names a file after its activity, so only such files wait for
+    their copies and the one with the most points wins. Published tracks are
+    never replaced: for any other file name the first copy wins.
+    """
+    published: set[str] = set()
+    for stem, files in copies.items():
+        best: ActivityTrack | None = None
+        for track, warning in islice(results, len(files)):
+            if track is None or track.export_id is None:
+                yield track, warning
+            elif track.export_id == stem:
+                if best is None or len(track.points) > len(best.points):
+                    best = track
+            elif track.export_id not in published:
+                published.add(track.export_id)
+                yield track, None
+        if best is not None and stem not in published:
+            published.add(stem)
+            yield best, None
+
+
 def consume_load_results(
     root: Path,
     files_read: int,
-    results: Iterable[tuple[ActivityTrack | None, LoadWarning | None]],
+    results: Iterable[LoadResult],
     tracks: list[ActivityTrack],
     warnings: list[LoadWarning],
     progress: Callable[[LoadReport, tuple[ActivityTrack, ...]], None] | None,
@@ -224,14 +263,14 @@ def activity_files(root: Path) -> tuple[Path, ...]:
 
 def load_activity_result_from_work(
     work: tuple[Path, float | None],
-) -> tuple[ActivityTrack | None, LoadWarning | None]:
+) -> LoadResult:
     return load_activity_result(*work)
 
 
 def load_activity_result(
     file_path: Path,
     max_speed_kmh: float | None,
-) -> tuple[ActivityTrack | None, LoadWarning | None]:
+) -> LoadResult:
     try:
         track = load_activity_file(file_path, max_speed_kmh=max_speed_kmh)
     except OSError as exc:
@@ -275,6 +314,7 @@ def load_activity_file(
         duration_seconds=track_duration_seconds(points),
         bounds=track_bounds(points),
         local_start_date=find_local_start_date(payload),
+        export_id=find_export_id(payload),
     )
 
 
@@ -576,9 +616,21 @@ def find_metric_index(
 
 def find_activity_id(payload: Mapping[str, Any]) -> str | None:
     for container in walk_mappings(payload):
-        for key in ("activityId", "activity_id", "id"):
+        for key in ACTIVITY_ID_KEYS:
             value = container.get(key)
             if value:
+                return str(value)
+    return None
+
+
+def find_export_id(payload: Mapping[str, Any]) -> str | None:
+    """Return the id of the activity itself, never one of a nested object."""
+    for container in (payload, payload.get("summary"), payload.get("activity")):
+        if not isinstance(container, Mapping):
+            continue
+        for key in ACTIVITY_ID_KEYS:
+            value = container.get(key)
+            if value and isinstance(value, str | int) and not isinstance(value, bool):
                 return str(value)
     return None
 

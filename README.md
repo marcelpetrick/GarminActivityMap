@@ -42,28 +42,28 @@ The tracks in this screenshot are synthetic.
 
 **Note: project is generated with AI.**
 
-- Version: `0.0.121`
+- Version: `0.0.122`
 - Runtime: Python 3.14 (the version used for development, the local pipeline, and CI)
 
 ## Project Size
 
 <!-- project-metrics:start -->
 
-Measured for version `0.0.121` with `python scripts/project_metrics.py`.
+Measured for version `0.0.122` with `python scripts/project_metrics.py`.
 
 | Area | Files | Lines | Code lines | Classes | Functions |
 |---|---:|---:|---:|---:|---:|
-| Application (activity_map) | 18 | 4,059 | 3,509 | 30 | 258 |
-| Exporter (garmin_export) | 7 | 1,552 | 1,346 | 11 | 75 |
-| Tests | 51 | 13,251 | 10,583 | 48 | 871 |
+| Application (activity_map) | 18 | 4,199 | 3,624 | 30 | 268 |
+| Exporter (garmin_export) | 7 | 1,570 | 1,359 | 11 | 76 |
+| Tests | 54 | 14,169 | 11,306 | 48 | 928 |
 | Benchmarks | 2 | 539 | 469 | 2 | 20 |
-| Tooling scripts | 4 | 627 | 530 | 2 | 38 |
-| **Total** | **82** | **20,028** | **16,437** | **93** | **1262** |
+| Tooling scripts | 5 | 679 | 570 | 2 | 41 |
+| **Total** | **86** | **21,156** | **17,328** | **93** | **1333** |
 
 | Property | Value |
 |---|---|
-| Test functions | 579 |
-| Test cases collected by pytest | 1149 |
+| Test functions | 618 |
+| Test cases collected by pytest | 1239 |
 | Coverage threshold | 99% of lines and 99% of branches, each enforced |
 | Mutation score threshold | 80% enforced before every release |
 | Quality gates | 12 in `localPipeline.sh` |
@@ -77,15 +77,15 @@ Largest modules:
 
 | Module | Lines |
 |---|---:|
-| `activity_map/widgets.py` | 1,353 |
-| `garmin_export/cli.py` | 1,045 |
-| `activity_map/loader.py` | 676 |
-| `activity_map/prepared_cache.py` | 427 |
-| `activity_map/render.py` | 317 |
+| `activity_map/widgets.py` | 1,389 |
+| `garmin_export/cli.py` | 1,063 |
+| `activity_map/loader.py` | 728 |
+| `activity_map/prepared_cache.py` | 429 |
+| `activity_map/render.py` | 332 |
 
 <!-- project-metrics:end -->
 
-Regenerate the table above after changing the code:
+Regenerate the section above after changing the code; a test fails while it is stale:
 
 ```bash
 python scripts/project_metrics.py --write
@@ -137,7 +137,7 @@ The exporter is intentionally conservative for detailed activity downloads:
 - Detail downloads can add an extra `--detail-delay` plus random `--detail-jitter`.
 - HTTP 5xx, timeout, and network failures use one bounded retry budget controlled by `--max-retries`, `--backoff-initial`, and `--backoff-max`. HTTP 429 respects `Retry-After` (including HTTP dates), or waits at least 60 seconds when no usable header is available; the server's delay is never shortened by `--backoff-max`.
 - HTTP 401/403/427 stops the run immediately. Exhausted HTTP 429 retries stop the entire year range, preserve remaining activities as pending, and record `status: stopped` plus the reason in `export-state.json`. Request pacing is shared across year boundaries.
-- During authentication, the first HTTP 403/427/429 (or Garmin JSON error with one of these statuses) stops login immediately, including MFA, token refresh and profile loading. A scoped transport guard prevents the pinned SDK from silently trying another fingerprint or login endpoint after a block; it is removed after authentication so export requests retain their normal retry policy. Resume later rather than repeatedly restarting login; no pacing setting can guarantee Garmin will never restrict access.
+- During authentication, the first HTTP 403/427/429 (or Garmin JSON error with one of these statuses) stops login immediately, including MFA, token refresh and profile loading. A scoped transport guard prevents the pinned SDK from silently trying another fingerprint or login endpoint after a block; it is removed after authentication so export requests retain their normal retry policy. Resume later rather than repeatedly restarting login; no pacing setting can guarantee Garmin will never restrict access. Other login failures, such as a wrong password, HTTP 503 or a missing network, end the command with a short message and exit status 1.
 - `export-state.json` is atomically updated with completed, pending, failed, retry, and estimated-completion data. Failed activities are retried on the next run; successful payload components are checkpointed so they do not need another download.
 - The initial pacing estimate counts only missing payload requests and accounts for overlapping request intervals and detail waits, including jitter. Network and disk time are additional. During downloads, the completion estimate uses measured request durations (including waits, successful retries, and checkpoint writes); listing and skipped-file processing do not affect the average. The state file records the remaining request count separately from pending activity entries.
 
@@ -243,7 +243,8 @@ Successful activity and detail responses are independently checkpointed in
 components, then publish the complete activity JSON and remove its checkpoint.
 The map ignores `.part` files. Invalid response types are recorded as failures;
 `--no-skip-existing` on the single-export CLI deliberately ignores checkpoints.
-Date-based exports are split into calendar-month Garmin queries and then
+Exports with both `--start-date` and `--end-date` are split into calendar-month
+Garmin queries; `--start-date` alone uses one open-ended query. The results are
 deduplicated by activity id. Each window is explicitly paginated using
 `--page-size`, with pacing and retries applied to each HTTP page request.
 Pagination continues to an empty page even if Garmin caps the requested page
@@ -283,19 +284,25 @@ Controls:
 - Drag the map to pan, use the mouse wheel to zoom deeply around the cursor, and double-click the map to reset.
 - While a directory is still loading, the map keeps fitting each newly arriving batch of tracks until you pan or zoom. Selecting another directory cooperatively cancels the superseded load so the new one can start promptly. After that the view stays where you put it, and Reset View or a double-click hands control back to automatic fitting.
 - Replay over time: animate the loaded archive chronologically. The map starts empty and tracks appear in recording order, with the whole date span compressed into ten seconds regardless of how long it covers. The label reports the date currently reached and the progress. Press the button again to stop early; when the replay finishes, or is stopped, the normal view returns. A replay respects an active date range and animates only that period, and it ends by showing everything again so it can simply be started once more.
-- The bottom-right scale shows one rounded 1/2/5-style distance in kilometers for the current map latitude and zoom.
+- The bottom-right scale shows one rounded 1/2/5-style distance for the current map latitude and zoom, in kilometers from 0.1 km up and in meters or centimeters below.
 
 The app persists the last loaded directory, last run timestamp, track color,
 track-name visibility, track/map opacity, map-layer state, the active date
 range, and future preference fields in `~/.config/GarminActivityMap/settings.json`. Missing or corrupt files
-fall back to safe defaults, and the side panel shows why settings could not be read or saved. Set `ACTIVITY_MAP_SETTINGS_PATH` to use a different
+fall back to safe defaults, and the side panel shows why settings could not be read or saved. A corrupt file is kept next to the new one as `settings.json.unreadable-1`, `-2`, and so on. Set `ACTIVITY_MAP_SETTINGS_PATH` to use a different
 location.
 
 Map colors:
 
 The selected track color is used for all activity tracks.
 
-Supported Garmin export shapes include activity detail files with `geoPolylineDTO.polyline`, `activityDetailMetrics` coordinate metrics, and coordinate-like nested records. Coordinate aliases are matched as explicit latitude/longitude pairs, including separate start and end pairs. Exporter control files (`manifest.json` and `export-state.json`) are excluded from discovery and cache fingerprints. Files that cannot be parsed or have no usable coordinates are skipped and summarized in the app instead of stopping the load. When both detailed metric samples and summary polylines are present, the detailed samples are used as the single canonical geometry source rather than joining duplicate representations.
+Supported Garmin export shapes include activity detail files with `geoPolylineDTO.polyline`, `activityDetailMetrics` coordinate metrics, and coordinate-like nested records. Coordinate aliases are matched as explicit latitude/longitude pairs, including separate start and end pairs. Exporter control files (`manifest.json` and `export-state.json`) are excluded from discovery and cache fingerprints. Files that cannot be parsed or have no usable coordinates are skipped and summarized in the app instead of stopping the load; hover over the summary to see the first affected files and the reasons. When both detailed metric samples and summary polylines are present, the detailed samples are used as the single canonical geometry source rather than joining duplicate representations.
+
+An activity that was exported into several folders is shown once, so opening
+`data/garmin` with overlapping exports is safe. Among copies named
+`<activity-id>.json` the one with the most track points is used; with other file
+names the first copy wins. Files without an activity id are never merged, and
+the number of files scanned still counts every copy.
 
 When timestamps are available, the loader validates their ordering and computes
 geodesic segment speeds. Activity-aware speed ceilings distinguish walking,
@@ -331,7 +338,7 @@ QT_QPA_PLATFORM=offscreen python -m activity_map --smoke-test
 
 Troubleshooting:
 
-- If the map opens but no tracks appear, check the warning count in the left rail. The selected files may not contain GPS coordinates.
+- If the map opens but no tracks appear, check the warning counts in the left rail. Files without GPS data are counted separately from files that could not be read.
 - If the GUI cannot start on a server or CI machine, use the offscreen smoke command above.
 - To force the synthetic offline background for deterministic checks, run with `ACTIVITY_MAP_DISABLE_TILES=1`.
 - Keep real activity directories under ignored paths such as `data/` or `exports/`; the repository uses synthetic fixtures for tests.
@@ -401,9 +408,9 @@ badge stays grey until the workflow has completed a run on `master`, and GitHub
 caches badge images for a short while, so it can lag a minute behind a finished
 run.
 
-For every push to `master`, the release workflow runs the mutation tests in
-parallel parts, enforces their combined score, validates the shared version, reruns
-the pipeline, creates an annotated tag, and publishes packages, documentation,
+For every push to `master`, the release workflow validates the shared version,
+runs the mutation tests in parallel parts, and enforces their combined score. For
+a new version it then reruns the pipeline, creates an annotated tag, and publishes packages, documentation,
 metrics, and checksums as a public GitHub Release. The measured coverage and
 mutation score are part of that release and feed the badges at the top of this file. If publication fails after the tag was pushed, a
 rerun verifies and reuses that tag instead of permanently skipping the release.

@@ -258,6 +258,24 @@ def test_find_activity_id(payload: dict[str, Any], expected: str | None) -> None
 @pytest.mark.parametrize(
     ("payload", "expected"),
     [
+        ({"activityId": 5, "activity_id": 6, "id": 7}, "5"),
+        ({"activity_id": "6", "id": 7}, "6"),
+        ({"activityId": 0, "id": 7}, "7"),
+        ({"summary": {"activityId": 8}, "activity": {"activityId": 9}}, "8"),
+        ({"summary": "text", "activity": {"activityId": 9}}, "9"),
+        # Ids of other objects do not identify the activity.
+        ({"summary": {"device": {"id": 5}}, "owner": {"id": 6}}, None),
+        ({"activityId": True, "activity_id": {"a": 1}, "id": ""}, None),
+        ({}, None),
+    ],
+)
+def test_find_export_id(payload: dict[str, Any], expected: str | None) -> None:
+    assert loader.find_export_id(payload) == expected
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
         ({"activityName": "A", "name": "B", "activityTitle": "C"}, "A"),
         ({"name": "B", "activityTitle": "C"}, "B"),
         ({"activityName": "", "activityTitle": "C"}, "C"),
@@ -383,6 +401,7 @@ def test_activity_file_becomes_a_complete_track(
         duration_seconds=20.0,
         bounds=TrackBounds(0.0, 0.0, 0.0, 0.003),
         local_start_date=date(2026, 6, 23),
+        export_id="5",
     )
     assert encodings == [{"encoding": "utf-8"}]
 

@@ -210,6 +210,30 @@ def test_undecodable_settings_fall_back_and_are_reported(
 
     assert window.settings.track_color == AppSettings().track_color
     assert window.settings_label.text().startswith("Could not load settings:")
+    backup = settings_path.with_name("settings.json.unreadable-1")
+    assert backup.read_bytes() == content
+
+
+def test_directory_name_that_is_not_utf8_can_be_remembered(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings_path = configure_gui_environment(monkeypatch, tmp_path)
+    monkeypatch.setenv("ACTIVITY_MAP_PREPARED_CACHE_DIR", str(tmp_path / "cache"))
+    settings_path.write_text('{"last_track_directory": "\\udcfc"}', encoding="utf-8")
+    directory = tmp_path / "T\udcfcr"
+    directory.mkdir()
+    (directory / "b\udcfcd.json").write_text("[]", encoding="utf-8")
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    assert window.settings.last_track_directory == "\udcfc"
+    window.load_path_sync(directory)
+
+    assert window.warning_label.toolTip() == (
+        "<p>b\udcfcd.json: Activity file must contain a JSON object</p>"
+    )
+    assert window.settings_label.text() == ""
+    assert window.settings_store.load().last_track_directory == str(directory)
 
 
 def test_unwritable_settings_directory_does_not_stop_the_app(
@@ -255,6 +279,31 @@ def test_tile_is_returned_when_the_cache_cannot_be_written(tmp_path: Path) -> No
     blocker.write_text("", encoding="utf-8")
 
     assert OfflineTiles(blocker, b"tile").fetch_tile(TileCoordinate(1, 0, 0)) == b"tile"
+
+
+def test_broken_tile_that_cannot_be_deleted_does_not_stop_painting(
+    qtbot: QtBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configure_gui_environment(monkeypatch, tmp_path)
+    canvas = MapCanvas()
+    qtbot.addWidget(canvas)
+    canvas.tile_cache = OfflineTiles(tmp_path / "tiles", b"downloaded")
+    coordinate = TileCoordinate(1, 0, 0)
+    path = canvas.tile_cache.tile_path(coordinate)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"truncated")
+
+    def denied(_self: Path, **_kwargs: object) -> None:
+        raise PermissionError("read-only")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "unlink", denied)
+        assert canvas._tile_pixmap(coordinate) is None
+        canvas._store_tile(coordinate, b"not an image")
+
+    assert path.read_bytes() == b"truncated"
+    assert canvas.tile_cache.fetch_tile(coordinate) == b"downloaded"
+    canvas.shutdown_tiles()
 
 
 def test_failed_tile_task_releases_the_tile_for_a_retry(

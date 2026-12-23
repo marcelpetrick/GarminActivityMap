@@ -410,6 +410,93 @@ def test_exactly_full_batch_has_no_trailing_progress() -> None:
     assert batches == [(a,), (b,)]
 
 
+def write_copy(path: Path, points: int, **extra: Any) -> None:
+    path.parent.mkdir(exist_ok=True)
+    polyline = [[1.0, index / 1_000] for index in range(points)]
+    path.write_text(json.dumps({"polyline": polyline, **extra}), encoding="utf-8")
+
+
+def loaded_sources(report: LoadReport) -> list[tuple[str, int]]:
+    return [
+        (track.source_file.relative_to(report.root).as_posix(), len(track.points))
+        for track in report.tracks
+    ]
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+@pytest.mark.parametrize("batch_size", [1, 2, 50])
+def test_copies_in_other_folders_are_loaded_once(
+    tmp_path: Path, workers: int, batch_size: int
+) -> None:
+    # Activity 1 has its details in the last folder, activity 2 in the first.
+    for folder, first, second in (("a", 2, 5), ("b", 3, 4), ("c", 6, 5)):
+        write_copy(tmp_path / folder / "1.json", first, summary={"activityId": 1})
+        write_copy(tmp_path / folder / "2.json", second, summary={"activityId": 2})
+    write_copy(tmp_path / "c" / "3.json", 2, summary={"activityId": 3})
+    published: list[ActivityTrack] = []
+    totals: list[int] = []
+
+    def progress(report: LoadReport, batch: tuple[ActivityTrack, ...]) -> None:
+        published.extend(batch)
+        totals.append(report.files_read)
+        # The window only appends, so earlier tracks must stay in place.
+        assert report.tracks == tuple(published)
+
+    report = loader.load_directory_with_workers(
+        tmp_path, None, workers, progress, batch_size
+    )
+
+    assert loaded_sources(report) == [("c/1.json", 6), ("a/2.json", 5), ("c/3.json", 2)]
+    assert report.tracks == tuple(published)
+    assert set(totals) == {7}
+    assert report.files_read == 7
+    assert report.warnings == ()
+    assert loader.load_directory(tmp_path) == report
+
+
+def test_first_copy_wins_under_different_file_names(tmp_path: Path) -> None:
+    write_copy(tmp_path / "5.json", 2, activityId=5)
+    write_copy(tmp_path / "a.json", 3, activityId=5)
+    write_copy(tmp_path / "b.json", 3, activityId=9)
+    write_copy(tmp_path / "x" / "b.json", 4, activityId=9)
+    write_copy(tmp_path / "x" / "9.json", 5, activityId=9)
+
+    report = loader.load_directory(tmp_path)
+
+    assert loaded_sources(report) == [("5.json", 2), ("b.json", 3)]
+    assert report.files_read == 5
+
+
+def test_files_without_an_activity_id_are_never_merged(tmp_path: Path) -> None:
+    write_copy(tmp_path / "a" / "1.json", 2, activityId=1)
+    write_copy(tmp_path / "b" / "1.json", 2)
+    write_copy(tmp_path / "c" / "1.json", 2)
+    write_copy(tmp_path / "d.json", 2, owner={"id": 7})
+    write_copy(tmp_path / "e.json", 2, owner={"id": 7})
+
+    report = loader.load_directory(tmp_path)
+
+    assert loaded_sources(report) == [
+        ("b/1.json", 2),
+        ("c/1.json", 2),
+        ("a/1.json", 2),
+        ("d.json", 2),
+        ("e.json", 2),
+    ]
+
+
+def test_unreadable_copy_is_reported_beside_the_loaded_one(tmp_path: Path) -> None:
+    write_copy(tmp_path / "a" / "1.json", 0, activityId=1)
+    write_copy(tmp_path / "b" / "1.json", 2, activityId=1)
+
+    report = loader.load_directory(tmp_path)
+
+    assert loaded_sources(report) == [("b/1.json", 2)]
+    assert report.warnings == (
+        LoadWarning(tmp_path / "a" / "1.json", "No track points found"),
+    )
+
+
 def test_vanished_file_is_a_retryable_warning(tmp_path: Path) -> None:
     path = tmp_path / "gone.json"
 

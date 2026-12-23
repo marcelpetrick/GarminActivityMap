@@ -69,6 +69,8 @@ class TileCache:
         self._cache_lock = threading.RLock()
         self._cache_entries: dict[Path, tuple[float, int]] | None = None
         self._cache_size_bytes = 0
+        # Discarded tiles whose file could not be deleted count as absent.
+        self._undeletable_paths: set[Path] = set()
         self._next_download_at = 0.0
 
     def tile_path(self, coordinate: TileCoordinate) -> Path:
@@ -78,6 +80,8 @@ class TileCache:
 
     def load_cached_tile(self, coordinate: TileCoordinate) -> bytes | None:
         path = self.tile_path(coordinate)
+        if path in self._undeletable_paths:
+            return None
         try:
             return path.read_bytes()
         except OSError:
@@ -92,7 +96,11 @@ class TileCache:
     def discard_tile(self, coordinate: TileCoordinate) -> None:
         path = self.tile_path(coordinate)
         with self._cache_lock:
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                self._undeletable_paths.add(path)
+                return
             if self._cache_entries is not None:
                 removed = self._cache_entries.pop(path, None)
                 if removed is not None:
@@ -133,6 +141,7 @@ class TileCache:
                     temporary.flush()
                     os.fsync(temporary.fileno())
                 temporary_path.replace(path)
+                self._undeletable_paths.discard(path)
             finally:
                 if temporary_path is not None and temporary_path.exists():
                     temporary_path.unlink()

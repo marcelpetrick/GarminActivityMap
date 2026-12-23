@@ -54,6 +54,7 @@ FULL_TRACK = ActivityTrack(
     duration_seconds=99.5,
     bounds=TrackBounds(1.5, 3.5, 2.5, 4.5),
     local_start_date=date(2026, 6, 3),
+    export_id="e1",
 )
 ENCODED_FULL_TRACK = {
     "id": "a1",
@@ -72,6 +73,7 @@ ENCODED_FULL_TRACK = {
     "duration": 99.5,
     "bounds": [1.5, 3.5, 2.5, 4.5],
     "local_start": "2026-06-03",
+    "export_id": "e1",
 }
 BARE_TRACK = ActivityTrack("b2", "Bare", Path("/elsewhere/three.json"), ())
 ENCODED_BARE_TRACK = {
@@ -85,6 +87,7 @@ ENCODED_BARE_TRACK = {
     "duration": None,
     "bounds": None,
     "local_start": None,
+    "export_id": None,
 }
 
 COARSE = ((ProjectedPoint(0.1, 0.2), ProjectedPoint(0.3, 0.4)),)

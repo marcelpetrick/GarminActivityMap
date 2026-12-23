@@ -123,7 +123,8 @@ def test_ground_distance_grows_with_latitude_up_to_the_projection_limit() -> Non
         (0.0, 4.5, 4.9, (2_000.0, 2.0)),
         (60.0, 2.2, 5.1, (1_000.0, 2.0)),
         # Nothing fits: the closest distance is cut to the maximum width.
-        (0.0, 2.2, 0.05, (2_000.0, 0.05)),
+        (0.0, 2.2, 1e-7, (2_000.0, 1e-7)),
+        (0.0, 0.05, 0.06, (50.0, 0.05)),
     ],
 )
 def test_choose_scale_bar(
@@ -134,6 +135,23 @@ def test_choose_scale_bar(
     assert chosen == pytest.approx(expected)
 
 
+@pytest.mark.parametrize(
+    ("latitude", "zoom", "label"),
+    [
+        (0.0, 900 * 0.76 * 400_750.16686, "20 m"),
+        (0.0, geo.MAX_ZOOM, "0.5 cm"),
+        (70.0, geo.MAX_ZOOM, "0.2 cm"),
+    ],
+)
+def test_scale_bar_is_true_to_its_label_at_deep_zoom(
+    latitude: float, zoom: float, label: str
+) -> None:
+    distance, width = geo.choose_scale_bar(latitude, zoom, 162.0, 324.0)
+
+    assert geo.format_scale_distance(distance) == label
+    assert width == geo.pixels_for_ground_distance(distance, latitude, zoom)
+
+
 def test_scale_bar_may_use_the_whole_maximum_width() -> None:
     width = geo.pixels_for_ground_distance(5_000.0, 0.0, KILOMETER_ZOOM)
 
@@ -142,6 +160,11 @@ def test_scale_bar_may_use_the_whole_maximum_width() -> None:
 
 def test_nice_scale_distances() -> None:
     expected = [
+        *(0.001, 0.002, 0.005),
+        *(0.01, 0.02, 0.05),
+        *(0.1, 0.2, 0.5),
+        *(1.0, 2.0, 5.0),
+        *(10.0, 20.0, 50.0),
         *(100.0, 200.0, 500.0),
         *(1e3, 2e3, 5e3),
         *(1e4, 2e4, 5e4),
@@ -159,6 +182,11 @@ def test_nice_scale_distances() -> None:
 @pytest.mark.parametrize(
     ("meters", "text"),
     [
+        (0.001, "0.1 cm"),
+        (0.05, "5 cm"),
+        (0.5, "50 cm"),
+        (1.0, "1 m"),
+        (50.0, "50 m"),
         (100.0, "0.1 km"),
         (9_500.0, "9.5 km"),
         (10_000.0, "10 km"),

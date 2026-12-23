@@ -52,6 +52,8 @@ class ActivityTrack:
     duration_seconds: float | None = None
     bounds: TrackBounds | None = None
     local_start_date: date | None = None
+    # The id of the exported activity; None when the file does not carry one.
+    export_id: str | None = None
 
     @property
     def start_timestamp(self) -> datetime | None:

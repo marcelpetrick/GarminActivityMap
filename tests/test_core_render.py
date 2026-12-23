@@ -313,6 +313,9 @@ PEAKS = ((0, 0), (1, 2), (2, 10), (3, 2), (4, 0))
         (PEAKS, 0.6, [0, 2, 4]),
         # The first of two equally distant points is kept.
         (((0, 0), (1, 1), (2, 1), (3, 0)), 0.8, [0, 1, 3]),
+        # The turning point lies on the line through both ends, but beyond them.
+        (((0, 0), (5, 0), (10, 0), (5, 0), (1, 0)), 0.5, [0, 2, 4]),
+        (((1, 0), (5, 0), (10, 0), (5, 0), (0, 0)), 0.5, [0, 2, 4]),
     ],
 )
 def test_simplify_polyline(
@@ -331,18 +334,44 @@ def test_simplify_polyline(
         ((1, 7), (1, 2), (5, 5), 4.0),
         ((5, 3), (2, 1), (2, 5), 3.0),
         ((3, 7), (1, 2), (5, 2), 5.0),
-        ((3, 2), (1, 2), (5, 2), 0.0),
+        # Beyond an end it is the distance to that end.
+        ((-2, 6), (1, 2), (5, 2), 5.0),
+        ((8, 6), (1, 2), (5, 2), 5.0),
         # Without a direction it is the distance to the position itself.
         ((4, 5), (1, 1), (1, 1), 5.0),
     ],
 )
-def test_perpendicular_distance(
+def test_furthest_point_is_measured_to_the_segment(
     point: tuple[float, float],
     start: tuple[float, float],
     end: tuple[float, float],
     expected: float,
 ) -> None:
-    assert render.perpendicular_distance(*line(point, start, end)) == expected
+    points = line((9, 9), start, start, point, end, (9, 9))
+
+    index, distance = render.furthest_point(points, 1, 4)
+
+    assert index == 3
+    assert distance == pytest.approx(expected)
+
+
+def test_points_on_the_segment_have_no_furthest_point() -> None:
+    points = line((1, 2), (3, 2), (5, 2))
+
+    assert render.furthest_point(points, 0, 2) == (0, 0.0)
+
+
+def test_out_and_back_track_keeps_its_extent_in_every_level() -> None:
+    # Ten kilometres out and back, ending ten metres from the start.
+    out = [index * 0.001 for index in range(90)]
+    track = equator_track("a", *out, *reversed(out[1:]), 0.0001)
+    turn = project_point(TrackPoint(0.0, out[-1]))
+
+    levels = render.prepare_track(track, 5_000.0).levels
+
+    assert len(levels) == 5
+    for level in levels:
+        assert turn in level.segments[0]
 
 
 @pytest.mark.parametrize(

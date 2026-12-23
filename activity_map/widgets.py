@@ -5,6 +5,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, date, datetime
+from html import escape
 from pathlib import Path
 from threading import Event
 
@@ -65,7 +66,7 @@ from .geo import (
 from .loader import LoadCancelled
 from .loading import PreparedLoad, load_and_prepare_directory
 from .lod import select_lod
-from .models import ActivityTrack, LoadReport, TrackPoint
+from .models import ActivityTrack, LoadReport, LoadWarning, TrackPoint
 from .qt_render import (
     BackdropPaths,
     RetainedTrackPaths,
@@ -109,6 +110,9 @@ GESTURE_SETTLE_MILLISECONDS = 60
 TILE_WORKERS = 2
 MAX_MEMORY_TILE_PIXMAPS = 256
 MAX_TILE_STATE_ENTRIES = 1_024
+MAX_LISTED_LOAD_PROBLEMS = 15
+# The loader's message for a readable file without coordinates.
+NO_TRACK_POINTS_MESSAGE = "No track points found"
 
 
 class TileSignals(QObject):
@@ -894,7 +898,7 @@ class MainWindow(QMainWindow):
         self.report = None
         self.stop_replay()
         self.status_label.setText(f"Loading {path}...")
-        self.warning_label.setText("")
+        self.show_load_problems("")
         future = self.load_executor.submit(
             load_and_prepare_directory,
             path,
@@ -940,41 +944,42 @@ class MainWindow(QMainWindow):
         if self._installed_generation != generation or len(
             self.canvas.render_tracks
         ) != len(result.render_tracks):
-            self._installed_generation = generation
-            self.canvas.set_prepared_tracks(self.report.tracks, result.render_tracks)
+            self._install_tracks(generation, result)
         self.status_label.setText(
             f"{len(self.report.tracks)} tracks, "
             f"{self.report.point_count} points, "
             f"{self.report.files_read} files scanned"
         )
-        if self.report.warnings:
-            self.warning_label.setText(
-                f"{len(self.report.warnings)} files skipped or incomplete; "
-                f"{self.report.validation_issue_count} track validation issues"
-            )
-        elif self.report.validation_issue_count:
-            self.warning_label.setText(
-                f"{self.report.validation_issue_count} track validation issues"
-            )
-        else:
-            self.warning_label.setText("No warnings")
+        self.show_load_problems(
+            load_problem_summary(self.report), load_problem_details(self.report)
+        )
         self.settings.last_track_directory = str(self.report.root.resolve())
         self.update_date_filter_label()
         self.save_settings()
+
+    def show_load_problems(self, summary: str, details: str = "") -> None:
+        self.warning_label.setText(summary)
+        self.warning_label.setToolTip(details)
+
+    def _install_tracks(self, generation: int, result: PreparedLoad) -> None:
+        # A running replay still animates the dates of the replaced tracks.
+        self.stop_replay()
+        self._installed_generation = generation
+        self.canvas.set_prepared_tracks(result.report.tracks, result.render_tracks)
 
     def _apply_load_progress(self, generation: int, result: PreparedLoad) -> None:
         if generation != self._load_generation:
             return
         if self._installed_generation != generation:
-            self._installed_generation = generation
-            self.canvas.set_prepared_tracks(
-                result.report.tracks,
-                result.render_tracks,
-            )
+            self._install_tracks(generation, result)
         else:
             previous_count = len(self.canvas.tracks)
             new_tracks = result.report.tracks[previous_count:]
             self.canvas.append_prepared_tracks(new_tracks, result.render_tracks)
+            if self._replay_span is not None:
+                self._replay_span = track_date_span(
+                    self.canvas.filtered_render_tracks()
+                )
         self.status_label.setText(
             f"Loading... {len(result.report.tracks)} tracks, "
             f"{result.report.point_count} points"
@@ -984,7 +989,7 @@ class MainWindow(QMainWindow):
         if generation != self._load_generation:
             return
         self.status_label.setText("Load failed")
-        self.warning_label.setText(message)
+        self.show_load_problems(message)
         self._active_load_path = None
         self._active_load_future = None
         self._load_cancel_event = None
@@ -1190,6 +1195,37 @@ def rough_land_rects() -> tuple[tuple[float, float, float, float], ...]:
         (35, 5, 150, 72),
         (110, -45, 155, -10),
     )
+
+
+def is_without_gps(warning: LoadWarning) -> bool:
+    return warning.message == NO_TRACK_POINTS_MESSAGE
+
+
+def load_problem_summary(report: LoadReport) -> str:
+    without_gps = sum(map(is_without_gps, report.warnings))
+    failed = len(report.warnings) - without_gps
+    parts = []
+    if failed:
+        parts.append(f"{failed} files skipped or incomplete")
+    if without_gps:
+        parts.append(f"{without_gps} files without GPS data")
+    if parts or report.validation_issue_count:
+        parts.append(f"{report.validation_issue_count} track validation issues")
+    return "; ".join(parts) or "No warnings"
+
+
+def load_problem_details(report: LoadReport) -> str:
+    """List the first affected files as rich text, real errors before missing GPS."""
+    if not report.warnings:
+        return ""
+    lines = [
+        f"{warning.source_file.name}: {warning.message}"
+        for warning in sorted(report.warnings, key=is_without_gps)
+    ]
+    hidden = len(lines) - MAX_LISTED_LOAD_PROBLEMS
+    if hidden > 0:
+        lines[MAX_LISTED_LOAD_PROBLEMS:] = [f"... and {hidden} more"]
+    return f"<p>{'<br>'.join(map(escape, lines))}</p>"
 
 
 def replay_status(

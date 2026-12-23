@@ -105,9 +105,11 @@ def test_settings_encoding_does_not_depend_on_the_locale(
         encodings.append(encoding)
         return read_text(self, encoding=encoding)
 
-    def recording_write(self: Path, data: str, encoding: str | None = None) -> int:
+    def recording_write(
+        self: Path, data: str, encoding: str | None = None, errors: str | None = None
+    ) -> int:
         encodings.append(encoding)
-        return write_text(self, data, encoding=encoding)
+        return write_text(self, data, encoding=encoding, errors=errors)
 
     monkeypatch.setattr(Path, "read_text", recording_read)
     monkeypatch.setattr(Path, "write_text", recording_write)
@@ -136,6 +138,8 @@ def test_load_failure_is_reported_and_cleared_by_the_next_load(
 
     assert store.load() == AppSettings(**CUSTOM)
     assert store.last_error is None
+    store.save(AppSettings())
+    assert backups(store) == {}
 
 
 def test_load_without_a_file_clears_the_previous_error(store: SettingsStore) -> None:
@@ -180,6 +184,74 @@ def test_failed_cleanup_does_not_fail_the_save(
 
     assert store.last_error is None
     assert store.load() == AppSettings(**CUSTOM)
+
+
+def test_lone_surrogates_survive_a_save(store: SettingsStore) -> None:
+    settings = AppSettings(
+        last_track_directory="/tracks/Zürich/T\udcfcr", preferences={"name": "\ud83d"}
+    )
+
+    store.save(settings)
+
+    assert store.last_error is None
+    assert store.load() == settings
+    assert "/tracks/Zürich/T\\udcfcr" in store.path.read_text(encoding="utf-8")
+
+
+def backups(store: SettingsStore) -> dict[str, bytes]:
+    return {
+        path.name: path.read_bytes()
+        for path in store.path.parent.iterdir()
+        if path != store.path
+    }
+
+
+def test_every_unreadable_file_is_kept_as_its_own_backup(store: SettingsStore) -> None:
+    for content in (b'{"track_opacity": 11,}', b"[]", b"\xff"):
+        store.path.write_bytes(content)
+        for _start in range(2):
+            store.save(store.load())
+            store.save(AppSettings(**CUSTOM))
+
+    assert backups(store) == {
+        "settings.json.unreadable-1": b'{"track_opacity": 11,}',
+        "settings.json.unreadable-2": b"[]",
+        "settings.json.unreadable-3": b"\xff",
+    }
+    assert store.load() == AppSettings(**CUSTOM)
+
+
+def test_unreadable_file_is_not_replaced_without_a_backup(
+    store: SettingsStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store.path.write_bytes(b"{broken")
+    store.load()
+
+    def fail(_self: Path, _target: Path) -> Path:
+        raise OSError("denied")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "rename", fail)
+        store.save(AppSettings())
+
+    assert store.last_error == "Could not save settings: denied"
+    assert store.path.read_bytes() == b"{broken"
+    assert backups(store) == {}
+
+    store.save(AppSettings())
+    assert store.last_error is None
+    assert backups(store) == {"settings.json.unreadable-1": b"{broken"}
+
+
+def test_unreadable_file_that_vanished_needs_no_backup(store: SettingsStore) -> None:
+    store.path.write_bytes(b"{broken")
+    store.load()
+    store.path.unlink()
+
+    store.save(AppSettings())
+
+    assert store.last_error is None
+    assert backups(store) == {}
 
 
 def test_every_known_setting_is_restored() -> None:

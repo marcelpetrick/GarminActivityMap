@@ -509,6 +509,54 @@ def test_load_problems_are_summarized(
     )
 
     assert window.warning_label.text() == message
+    assert (window.warning_label.toolTip() == "") is (warnings == 0)
+
+
+def report_with(*warnings: tuple[str, str]) -> LoadReport:
+    issues = tuple(LoadWarning(Path("data", name), text) for name, text in warnings)
+    return LoadReport(Path("data"), len(issues), (), issues)
+
+
+def test_files_without_gps_are_counted_and_listed_after_errors() -> None:
+    indoor = "No track points found"
+    report = report_with(("a.json", indoor), ("<b>.json", "x < y"), ("c.json", indoor))
+
+    assert widgets.load_problem_summary(report) == (
+        "1 files skipped or incomplete; 2 files without GPS data; "
+        "0 track validation issues"
+    )
+    assert widgets.load_problem_details(report) == (
+        "<p>&lt;b&gt;.json: x &lt; y<br>"
+        "a.json: No track points found<br>c.json: No track points found</p>"
+    )
+    assert widgets.load_problem_summary(report_with(("a.json", indoor))) == (
+        "1 files without GPS data; 0 track validation issues"
+    )
+
+
+@pytest.mark.parametrize(
+    ("count", "ending"),
+    [(15, "14.json: bad</p>"), (16, "14.json: bad<br>... and 1 more</p>")],
+)
+def test_listed_load_problems_are_bounded(count: int, ending: str) -> None:
+    details = widgets.load_problem_details(
+        report_with(*((f"{index}.json", "bad") for index in range(count)))
+    )
+
+    assert details.count(": bad") == 15
+    assert details.endswith(ending)
+
+
+def test_new_load_clears_the_listed_problems(
+    window: MainWindow, executor: RecordingExecutor, tmp_path: Path
+) -> None:
+    window._apply_load_result(0, prepared(warnings=1))
+    assert window.warning_label.toolTip() == "<p>0.json: bad</p>"
+
+    window.load_path(tmp_path)
+
+    assert len(executor.calls) == 1
+    assert window.warning_label.toolTip() == ""
 
 
 def test_synchronous_load_cancels_a_running_one(
@@ -692,6 +740,52 @@ def test_replay_needs_a_dated_track(window: MainWindow) -> None:
 
     assert window.replay_label.text() == "No dated tracks to replay."
     assert window.replay_timer.isActive() is False
+
+
+def test_replay_during_a_load_follows_the_new_tracks(
+    window: MainWindow, executor: RecordingExecutor, tmp_path: Path
+) -> None:
+    window._apply_load_result(0, prepared(activity("old", 1)))
+    window.load_path(tmp_path)
+    progress = executor.calls[0][4]
+    complete = prepared(activity("a", 5), activity("b", 11), root=tmp_path)
+
+    window.start_replay()
+    progress(prepared(activity("a", 5)))
+    assert window.replay_timer.isActive() is False
+    assert window.replay_button.text() == "Replay over time"
+
+    window.start_replay()
+    progress(PreparedLoad(complete.report, complete.render_tracks[1:]))
+    executor.futures[0].set_result(complete)
+    assert window.replay_timer.isActive() is True
+    window.apply_replay_progress(1.0)
+    assert window.replay_label.text() == (
+        "Replaying 2026-01-05 to 2026-01-11: 2026-01-11 (100%)"
+    )
+    assert window.canvas.replay_indexes == frozenset({0, 1})
+
+
+def test_batches_do_not_start_a_replay(window: MainWindow) -> None:
+    complete = prepared(activity("a", 5), activity("b", 11))
+    window._apply_load_progress(0, prepared(activity("a", 5)))
+    window._apply_load_progress(
+        0, PreparedLoad(complete.report, complete.render_tracks[1:])
+    )
+
+    window.apply_replay_progress(0.5)
+
+    assert window.canvas.replay_active is False
+
+
+def test_result_without_progress_stops_the_replay(window: MainWindow) -> None:
+    window._apply_load_result(0, prepared(activity("old", 1)))
+    window.start_replay()
+
+    window._apply_load_result(0, prepared(activity("a", 5), activity("b", 11)))
+
+    assert window.replay_timer.isActive() is False
+    assert window.canvas.replay_active is False
 
 
 @pytest.mark.parametrize(

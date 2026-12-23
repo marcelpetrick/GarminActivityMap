@@ -92,7 +92,14 @@ def test_directory_selection_recovers_from_malformed_activity_files(
     assert window.report is not None
     assert window.report.files_read == 2
     assert window.total_track_count == 0
-    assert "files skipped or incomplete" in window.warning_label.text()
+    assert window.warning_label.text() == (
+        "1 files skipped or incomplete; 1 files without GPS data; "
+        "0 track validation issues"
+    )
+    assert window.warning_label.toolTip() == (
+        "<p>broken.json: Expecting property name enclosed in double quotes: "
+        "line 1 column 2 (char 1)<br>empty-track.json: No track points found</p>"
+    )
 
     select_directory_with_dialog(monkeypatch, valid)
     qtbot.mouseClick(  # type: ignore[no-untyped-call]
@@ -105,6 +112,7 @@ def test_directory_selection_recovers_from_malformed_activity_files(
     assert window.report.files_read == 2
     assert window.total_track_count == 2
     assert window.warning_label.text() == "No warnings"
+    assert window.warning_label.toolTip() == ""
 
 
 def install_observable_loader(

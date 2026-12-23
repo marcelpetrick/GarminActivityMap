@@ -5,6 +5,7 @@ import os
 import re
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -36,20 +37,25 @@ class SettingsStore:
             Path(configured_path) if configured_path else DEFAULT_SETTINGS_PATH
         )
         self.last_error: str | None = None
+        self._backup_needed = False
 
     def load(self) -> AppSettings:
         self.last_error = None
+        self._backup_needed = False
         if not self.path.exists():
             return AppSettings()
         try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, RecursionError, ValueError) as exc:
-            self.last_error = f"Could not load settings: {exc}"
-            return AppSettings()
+            return self._reject_file(f"Could not load settings: {exc}")
         if not isinstance(payload, dict):
-            self.last_error = "Settings file must contain a JSON object"
-            return AppSettings()
+            return self._reject_file("Settings file must contain a JSON object")
         return settings_from_mapping(payload)
+
+    def _reject_file(self, error: str) -> AppSettings:
+        self.last_error = error
+        self._backup_needed = True
+        return AppSettings()
 
     def save(self, settings: AppSettings) -> None:
         temporary_path = self.path.with_name(f".{self.path.name}.tmp")
@@ -64,7 +70,10 @@ class SettingsStore:
                 )
                 + "\n",
                 encoding="utf-8",
+                # A lone surrogate from a non-UTF-8 path becomes its JSON escape.
+                errors="backslashreplace",
             )
+            self._back_up_unreadable_file()
             temporary_path.replace(self.path)
             self.last_error = None
         except OSError as exc:
@@ -72,6 +81,16 @@ class SettingsStore:
         finally:
             with suppress(OSError):
                 temporary_path.unlink(missing_ok=True)
+
+    def _back_up_unreadable_file(self) -> None:
+        """Move a rejected file aside under a name no earlier backup uses."""
+        if self._backup_needed and self.path.exists():
+            candidates = (
+                self.path.with_name(f"{self.path.name}.unreadable-{number}")
+                for number in count(1)
+            )
+            self.path.rename(next(path for path in candidates if not path.exists()))
+        self._backup_needed = False
 
 
 def settings_from_mapping(payload: dict[str, Any]) -> AppSettings:

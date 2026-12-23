@@ -278,6 +278,30 @@ def test_discarded_tile_frees_its_bytes(tmp_path: Path) -> None:
     assert stored_columns(cache) == [3, 4]
 
 
+def test_undeletable_tile_is_absent_until_it_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = RecordingTileCache(tmp_path)
+    cache.maximum_cache_bytes = 10
+    path = store(cache, x=1, size=6)
+
+    def denied(_self: Path, **_kwargs: object) -> None:
+        raise PermissionError("read-only")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "unlink", denied)
+        cache.discard_tile(column(1))
+
+    assert path.exists()
+    assert cache.load_cached_tile(column(1)) is None
+    # The file still takes up its bytes.
+    store(cache, x=2, size=4)
+    assert stored_columns(cache) == [1, 2]
+
+    assert cache.fetch_tile(column(1)) == b"tile"
+    assert cache.load_cached_tile(column(1)) == b"tile"
+
+
 def test_replaced_tile_counts_only_its_new_size(tmp_path: Path) -> None:
     cache = TileCache(tmp_path, maximum_cache_bytes=10)
     store(cache, x=1, size=8)

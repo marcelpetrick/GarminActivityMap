@@ -32,7 +32,7 @@ from .render import (
     RenderTrack,
 )
 
-CACHE_SCHEMA_VERSION = 7
+CACHE_SCHEMA_VERSION = 8
 CACHE_DIRECTORY_ENVIRONMENT = "ACTIVITY_MAP_PREPARED_CACHE_DIR"
 CACHE_DISABLED_ENVIRONMENT = "ACTIVITY_MAP_DISABLE_PREPARED_CACHE"
 
@@ -243,6 +243,7 @@ def encode_activity_track(dataset: Path, track: ActivityTrack) -> dict[str, Any]
         "duration": track.duration_seconds,
         "bounds": encode_track_bounds(track.bounds),
         "local_start": encode_date(track.local_start_date),
+        "export_id": track.export_id,
     }
 
 
@@ -283,6 +284,7 @@ def decode_activity_track(dataset: Path, value: dict[str, Any]) -> ActivityTrack
         ),
         bounds=decode_track_bounds(value["bounds"]),
         local_start_date=decode_date(value["local_start"]),
+        export_id=str(value["export_id"]) if value["export_id"] is not None else None,
     )
 
 

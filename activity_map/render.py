@@ -171,15 +171,9 @@ def simplify_polyline(
     pending = [(0, len(points) - 1)]
     while pending:
         start_index, end_index = pending.pop()
-        start = points[start_index]
-        end = points[end_index]
-        furthest_index = start_index
-        furthest_distance = 0.0
-        for index in range(start_index + 1, end_index):
-            distance = perpendicular_distance(points[index], start, end)
-            if distance > furthest_distance:
-                furthest_index = index
-                furthest_distance = distance
+        furthest_index, furthest_distance = furthest_point(
+            points, start_index, end_index
+        )
         if furthest_distance <= tolerance:
             continue
         retained_indexes.add(furthest_index)
@@ -188,19 +182,40 @@ def simplify_polyline(
     return tuple(points[index] for index in sorted(retained_indexes))
 
 
-def perpendicular_distance(
-    point: ProjectedPoint,
-    start: ProjectedPoint,
-    end: ProjectedPoint,
-) -> float:
-    delta_x = end.x - start.x
-    delta_y = end.y - start.y
-    if delta_x == 0 and delta_y == 0:
-        return math.hypot(point.x - start.x, point.y - start.y)
-    numerator = abs(
-        delta_y * point.x - delta_x * point.y + end.x * start.y - end.y * start.x
-    )
-    return numerator / math.hypot(delta_x, delta_y)
+def furthest_point(
+    points: tuple[ProjectedPoint, ...],
+    start_index: int,
+    end_index: int,
+) -> tuple[int, float]:
+    """Find the point between two others that is furthest from their segment.
+
+    The distance is measured to the segment and not to the infinite line, so
+    the turning point of an out-and-back track counts.
+    """
+    start_x, start_y = points[start_index].x, points[start_index].y
+    delta_x = points[end_index].x - start_x
+    delta_y = points[end_index].y - start_y
+    length_squared = delta_x * delta_x + delta_y * delta_y
+    furthest_index = start_index
+    furthest_squared = 0.0
+    # Inlined arithmetic: this loop dominates the preparation time.
+    for index in range(start_index + 1, end_index):
+        point = points[index]
+        offset_x = point.x - start_x
+        offset_y = point.y - start_y
+        projection = offset_x * delta_x + offset_y * delta_y
+        if projection >= length_squared:
+            offset_x -= delta_x
+            offset_y -= delta_y
+        elif projection > 0.0:
+            ratio = projection / length_squared
+            offset_x -= ratio * delta_x
+            offset_y -= ratio * delta_y
+        distance_squared = offset_x * offset_x + offset_y * offset_y
+        if distance_squared > furthest_squared:
+            furthest_index = index
+            furthest_squared = distance_squared
+    return furthest_index, math.sqrt(furthest_squared)
 
 
 def split_projected_segments(
