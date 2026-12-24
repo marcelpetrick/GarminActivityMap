@@ -262,21 +262,27 @@ def test_style_setters_convert_percentages(canvas: MapCanvas) -> None:
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("change", "edge_check_pending"),
     [
-        lambda canvas: canvas.set_track_opacity(10),
-        lambda canvas: canvas.set_tile_opacity(10),
-        lambda canvas: canvas.set_track_color(QColor("#102030")),
-        lambda canvas: canvas.set_track_names_visible(True),
-        lambda canvas: canvas.set_tile_layer_enabled(False),
-        lambda canvas: canvas.set_replay_cutoff(None),
-        lambda canvas: canvas.set_tracks(TRACKS),
-        lambda canvas: canvas.reset_view(),
-        lambda canvas: canvas.resizeEvent(QResizeEvent(QSize(9, 9), QSize(8, 8))),
+        (lambda canvas: canvas.set_track_opacity(10), True),
+        (lambda canvas: canvas.set_tile_opacity(10), True),
+        (lambda canvas: canvas.set_track_color(QColor("#102030")), True),
+        (lambda canvas: canvas.set_track_names_visible(True), True),
+        (lambda canvas: canvas.set_tile_layer_enabled(False), True),
+        (lambda canvas: canvas.set_replay_cutoff(None), True),
+        # A new view checks the edge of the world itself.
+        (lambda canvas: canvas.set_tracks(TRACKS), False),
+        (lambda canvas: canvas.reset_view(), False),
+        (
+            lambda canvas: canvas.resizeEvent(QResizeEvent(QSize(9, 9), QSize(8, 8))),
+            False,
+        ),
     ],
 )
 def test_visible_changes_drop_the_gesture_snapshot(
-    canvas: MapCanvas, change: Callable[[MapCanvas], None]
+    canvas: MapCanvas,
+    change: Callable[[MapCanvas], None],
+    edge_check_pending: bool,
 ) -> None:
     wheel_canvas(canvas, QPointF(10.0, 10.0), 120)
     (timer,) = canvas.findChildren(QTimer)
@@ -286,7 +292,7 @@ def test_visible_changes_drop_the_gesture_snapshot(
 
     assert canvas._gesture_pixmap is None
     assert canvas._gesture_viewport is None
-    assert not timer.isActive()
+    assert timer.isActive() is edge_check_pending
 
 
 def test_gesture_keeps_the_first_snapshot(canvas: MapCanvas) -> None:

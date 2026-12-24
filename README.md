@@ -42,28 +42,28 @@ The tracks in this screenshot are synthetic.
 
 **Note: project is generated with AI.**
 
-- Version: `0.0.139`
+- Version: `0.0.140`
 - Runtime: Python 3.14 (the version used for development, the local pipeline, and CI)
 
 ## Project Size
 
 <!-- project-metrics:start -->
 
-Measured for version `0.0.139` with `python scripts/project_metrics.py`.
+Measured for version `0.0.140` with `python scripts/project_metrics.py`.
 
 | Area | Files | Lines | Code lines | Classes | Functions |
 |---|---:|---:|---:|---:|---:|
-| Application (activity_map) | 18 | 4,544 | 3,910 | 30 | 292 |
+| Application (activity_map) | 18 | 4,542 | 3,908 | 30 | 292 |
 | Exporter (garmin_export) | 7 | 1,641 | 1,413 | 13 | 81 |
-| Tests | 58 | 16,422 | 13,027 | 51 | 1067 |
+| Tests | 58 | 16,524 | 13,110 | 51 | 1071 |
 | Benchmarks | 2 | 539 | 469 | 2 | 20 |
 | Tooling scripts | 5 | 679 | 570 | 2 | 41 |
-| **Total** | **90** | **23,825** | **19,389** | **98** | **1501** |
+| **Total** | **90** | **23,925** | **19,470** | **98** | **1505** |
 
 | Property | Value |
 |---|---|
-| Test functions | 708 |
-| Test cases collected by pytest | 1450 |
+| Test functions | 711 |
+| Test cases collected by pytest | 1461 |
 | Coverage threshold | 99% of lines and 99% of branches, each enforced |
 | Mutation score threshold | 80% enforced before every release |
 | Quality gates | 12 in `localPipeline.sh` |
@@ -77,7 +77,7 @@ Largest modules:
 
 | Module | Lines |
 |---|---:|
-| `activity_map/widgets.py` | 1,459 |
+| `activity_map/widgets.py` | 1,457 |
 | `garmin_export/cli.py` | 1,126 |
 | `activity_map/loader.py` | 729 |
 | `activity_map/prepared_cache.py` | 429 |

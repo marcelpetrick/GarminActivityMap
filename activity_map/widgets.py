@@ -281,7 +281,6 @@ class MapCanvas(QWidget):
         )
 
     def reset_view(self) -> None:
-        self.finish_gesture()
         self.viewport_adjusted_by_user = False
         bounds = combined_projected_bounds(self.filtered_render_tracks())
         if bounds is None:
@@ -297,8 +296,7 @@ class MapCanvas(QWidget):
                 max(self.width(), 1),
                 max(self.height(), 1),
             )
-        self.move_world_edge()
-        self.update()
+        self.settle_gesture()
 
     def move_world_edge(self) -> None:
         """Keep tracks in one piece without moving or cutting the view."""
@@ -335,13 +333,12 @@ class MapCanvas(QWidget):
         self.update()
 
     def resizeEvent(self, event: QResizeEvent | None) -> None:
-        self.finish_gesture()
         self.viewport = replace(
             self.viewport,
             width=max(self.width(), 1),
             height=max(self.height(), 1),
         )
-        self.move_world_edge()
+        self.settle_gesture()
         super().resizeEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent | None) -> None:
@@ -432,13 +429,14 @@ class MapCanvas(QWidget):
         self._gesture_pixmap = pixmap
 
     def finish_gesture(self) -> None:
-        self._gesture_timer.stop()
+        """Drop the cached picture; a pending check of the world edge remains."""
         self._gesture_pixmap = None
         self._gesture_viewport = None
         self.update()
 
     def settle_gesture(self) -> None:
         """Paint the reached view, with a world edge that does not cut it."""
+        self._gesture_timer.stop()
         self.move_world_edge()
         self.finish_gesture()
 

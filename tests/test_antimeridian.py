@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import date
 from itertools import pairwise
 from pathlib import Path
 
 import pytest
-from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtCore import QPointF, Qt, QTimer
 from PyQt6.QtGui import QColor, QImage, QMouseEvent, QPixmap
 from pytestqt.qtbot import QtBot
 
@@ -37,6 +37,7 @@ from activity_map.render import (
     combined_projected_bounds,
     prepare_tracks,
 )
+from activity_map.replay import REPLAY_TICK_MILLISECONDS
 from activity_map.spatial import visible_tracks, world_left_for_view, world_shift
 from activity_map.tiles import TileCoordinate, visible_tiles
 from activity_map.widgets import MapCanvas
@@ -893,6 +894,101 @@ def test_world_edge_waits_for_the_end_of_a_zoom_gesture(
 
     qtbot.waitUntil(lambda: canvas._gesture_pixmap is None)
     assert canvas.viewport.world_left > 0.0
+
+
+@pytest.mark.parametrize(
+    "interrupt",
+    [
+        lambda canvas: canvas.set_replay_cutoff(date(2024, 1, 1)),
+        lambda canvas: canvas.set_track_opacity(50),
+        lambda canvas: canvas.set_track_color(QColor(TRACK_COLOR)),
+        lambda canvas: canvas.set_track_names_visible(True),
+        lambda canvas: canvas.set_tile_layer_enabled(True),
+        lambda canvas: canvas.set_tile_opacity(100),
+    ],
+    ids=["replay", "track opacity", "color", "names", "tiles", "tile opacity"],
+)
+def test_change_right_after_zooming_in_keeps_both_sides_of_the_line(
+    canvas: MapCanvas,
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    interrupt: Callable[[MapCanvas], None],
+) -> None:
+    show_whole_world(canvas, monkeypatch, ARCHIVES[2])
+    place = place_at(canvas, NEAR_LINE)
+    for _ in range(8):
+        wheel_canvas(canvas, NEAR_LINE, 120)
+
+    interrupt(canvas)
+
+    # The change is painted at once instead of the cached picture.
+    assert canvas._gesture_pixmap is None
+    qtbot.waitUntil(lambda: canvas.viewport.world_left > 0.0, timeout=1_000)
+    assert blank_columns(rendered(canvas)) == []
+    assert place_at(canvas, NEAR_LINE) == pytest.approx(place)
+    assert canvas.viewport.zoom == pytest.approx(400.0 * 1.18**8)
+
+
+def test_zooming_in_while_replay_ticks_arrive_shows_both_sides_of_the_line(
+    canvas: MapCanvas, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show_whole_world(canvas, monkeypatch, ARCHIVES[2])
+    place = place_at(canvas, NEAR_LINE)
+    replay = QTimer(canvas)
+    replay.timeout.connect(lambda: canvas.set_replay_cutoff(date(2024, 1, 1)))
+    replay.start(REPLAY_TICK_MILLISECONDS)
+    checks: list[float] = []
+
+    def counted(view: Viewport, tracks: tuple[RenderTrack, ...]) -> float:
+        checks.append(view.zoom)
+        return world_left_for_view(view, tracks)
+
+    monkeypatch.setattr("activity_map.widgets.world_left_for_view", counted)
+    for _ in range(8):
+        wheel_canvas(canvas, NEAR_LINE, 120)
+        # A tick between two steps neither checks the edge nor cancels the check.
+        canvas.set_replay_cutoff(date(2024, 1, 1))
+        rendered(canvas)
+    assert checks == []
+
+    qtbot.waitUntil(lambda: canvas.viewport.world_left > 0.0, timeout=1_000)
+    qtbot.wait(3 * REPLAY_TICK_MILLISECONDS)
+
+    # The replay is still running, but only the end of the zoom was checked.
+    assert replay.isActive()
+    assert checks == pytest.approx([400.0 * 1.18**8])
+    assert blank_columns(rendered(canvas)) == []
+    assert place_at(canvas, NEAR_LINE) == pytest.approx(place)
+
+
+@pytest.mark.parametrize(
+    "replace_view",
+    [
+        lambda canvas: canvas.reset_view(),
+        lambda canvas: canvas.set_date_filter(None, None),
+        lambda canvas: canvas.set_tracks(ARCHIVES[3]),
+        lambda canvas: canvas.resize(900, 500),
+    ],
+    ids=["reset", "date filter", "new data", "resize"],
+)
+def test_new_view_right_after_zooming_is_final(
+    canvas: MapCanvas,
+    monkeypatch: pytest.MonkeyPatch,
+    replace_view: Callable[[MapCanvas], None],
+) -> None:
+    show_whole_world(canvas, monkeypatch, ARCHIVES[2])
+    for _ in range(8):
+        wheel_canvas(canvas, NEAR_LINE, 120)
+
+    replace_view(canvas)
+    rendered(canvas)
+
+    # The edge is already checked for this view, so nothing is left to do.
+    assert not canvas._gesture_timer.isActive()
+    assert canvas._gesture_pixmap is None
+    view = canvas.viewport
+    canvas.settle_gesture()
+    assert canvas.viewport == view
 
 
 @pytest.mark.parametrize("tracks", ARCHIVES)
