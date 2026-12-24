@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import getpass
 import json
 import os
 import random
+import sys
 import time
-from collections.abc import Callable, Sequence
-from contextlib import suppress
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
@@ -20,6 +22,8 @@ from .request_errors import (
     AUTH_BLOCK_STATUSES,
     ExportFailed,
     ExportStopped,
+    OutputClosed,
+    UnwritableDisk,
     retry_after_seconds,
     status_code,
 )
@@ -37,6 +41,8 @@ MAX_REPORTED_FAILURES = 10
 DETAIL_KEYS = frozenset({"activity", "details"})
 ACTIVITY_LIST_PATH = "/activitylist-service/activities/search/activities"
 MAX_ACTIVITY_PAGES = 10_000
+# These concern every further file, unlike for example a name that is too long.
+UNWRITABLE_DISK_ERRORS = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EROFS})
 T = TypeVar("T")
 
 
@@ -179,6 +185,24 @@ class RequestExecutor:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    return run_command(partial(export_command, argv))
+
+
+def run_command(command: Callable[[], int]) -> int:
+    """Print an expected failure and end quietly when nobody reads the output."""
+    try:
+        try:
+            return command()
+        except (ExportFailed, ExportStopped) as exc:
+            report(str(exc))
+    except OutputClosed:
+        # The interpreter flushes the unread rest at exit, which must not fail.
+        with open(os.devnull, "w") as devnull:
+            os.dup2(devnull.fileno(), sys.stdout.fileno())
+    return 1
+
+
+def export_command(argv: Sequence[str] | None) -> int:
     args = parse_args(argv)
     config = ExportConfig(
         output_dir=args.output_dir,
@@ -198,14 +222,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         backoff_max_seconds=args.backoff_max,
     )
 
-    try:
-        client = authenticate_client(config.tokenstore)
-        result = export_activities(client, config)
-    except (ExportFailed, ExportStopped) as exc:
-        print(str(exc))
-        return 1
-
-    print(
+    client = authenticate_client(config.tokenstore)
+    result = export_activities(client, config)
+    report(
         f"Exported {result.activity_count} activities to {result.output_dir}; "
         f"manifest: {config.output_dir / 'manifest.json'}"
     )
@@ -411,8 +430,12 @@ def export_activities(
     )
     executor = executor or RequestExecutor(config, progress)
     executor.progress = progress
+    started_at = monotonic_seconds()
     try:
-        return run_export(client, config, executor)
+        manifest = run_export(client, config, executor)
+    except ExportStopped as exc:
+        record_stopped_export(config, progress, exc)
+        raise
     except OSError as exc:
         # Request errors are handled per activity, so this is the output folder.
         failure = ExportFailed(
@@ -421,6 +444,10 @@ def export_activities(
         )
         record_stopped_export(config, progress, failure, status="failed")
         raise failure from exc
+    # The export is complete and recorded, whether or not its summary is read.
+    for line in describe_result(manifest, monotonic_seconds() - started_at):
+        report(line)
+    return manifest
 
 
 def run_export(
@@ -433,17 +460,15 @@ def run_export(
     activity_dir.mkdir(exist_ok=True)
 
     progress = executor.progress
-    started_at = monotonic_seconds()
     files: list[str] = []
     skipped_existing_count = 0
     downloaded_count = 0
-    print(f"Collecting Garmin activity list for {date_range_label(config)} ...")
+    report(f"Collecting Garmin activity list for {date_range_label(config)} ...")
     verbose_log(config.verbose, f"Collecting activities for {date_range_label(config)}")
     write_progress(config.output_dir, progress)
     try:
         activities = collect_activities(client, config, executor)
-    except ExportStopped as exc:
-        record_stopped_export(config, progress, exc)
+    except ExportStopped:
         raise
     except Exception as exc:
         failure = ExportFailed(
@@ -469,7 +494,7 @@ def run_export(
     )
     update_progress(config.output_dir, progress)
     for line in describe_plan(plan, config):
-        print(line)
+        report(line)
 
     for index, activity in enumerate(activities, start=1):
         activity_id = extract_activity_id(activity)
@@ -499,9 +524,9 @@ def run_export(
                 payload = complete_activity_payload(
                     client, config, executor, activity, output_file
                 )
-            write_json(output_file, payload)
-        except ExportStopped as exc:
-            record_stopped_export(config, progress, exc)
+            with stop_on_unwritable_disk():
+                write_json(output_file, payload)
+        except ExportStopped, UnwritableDisk:
             raise
         except Exception as exc:
             progress.failures += 1
@@ -518,17 +543,17 @@ def run_export(
 
         if config.include_details:
             checkpoint_path(config, activity_id).unlink(missing_ok=True)
-        verbose_log(
-            config.verbose,
-            f"{progress_label} wrote {relative_file.as_posix()}",
-        )
         files.append(relative_file.as_posix())
         downloaded_count += 1
         progress.completed += 1
         progress.pending -= 1
         update_progress(config.output_dir, progress)
+        verbose_log(
+            config.verbose,
+            f"{progress_label} wrote {relative_file.as_posix()}",
+        )
         if downloaded_count % PROGRESS_REPORT_INTERVAL == 0:
-            print(
+            report(
                 f"  {progress_label} activities processed; "
                 f"{downloaded_count} downloaded, "
                 f"{skipped_existing_count} already present, "
@@ -555,8 +580,6 @@ def run_export(
         failure_reasons=dict(progress.failure_reasons),
     )
     write_json(config.output_dir / "manifest.json", asdict(manifest))
-    for line in describe_result(manifest, monotonic_seconds() - started_at):
-        print(line)
     return manifest
 
 
@@ -598,13 +621,15 @@ def complete_activity_payload(
             if not isinstance(component, dict):
                 raise ValueError(f"Invalid {key} payload for activity {activity_id}")
             payload[key] = component
-            checkpoint.parent.mkdir(exist_ok=True)
-            write_json(checkpoint, payload)
+            with stop_on_unwritable_disk():
+                checkpoint.parent.mkdir(exist_ok=True)
+                write_json(checkpoint, payload)
             remaining -= 1
             if estimate is not None:
                 estimate.record_completed(monotonic_seconds() - started)
-                update_progress(config.output_dir, executor.progress)
-    except ExportStopped:
+                with stop_on_unwritable_disk():
+                    update_progress(config.output_dir, executor.progress)
+    except ExportStopped, UnwritableDisk:
         raise
     except Exception:
         if estimate is not None:
@@ -1032,11 +1057,22 @@ def date_range_label(config: ExportConfig) -> str:
     return "all available dates"
 
 
+def report(message: str) -> None:
+    try:
+        # Flushed, so that a closed pipe is noticed here and not at exit.
+        print(message, flush=True)
+    except BrokenPipeError as exc:
+        raise OutputClosed(
+            "Stopped export because its output was closed; "
+            "remaining activities are pending. Resume later."
+        ) from exc
+
+
 def verbose_log(enabled: bool, message: str) -> None:
     if not enabled:
         return
     timestamp = datetime.now().astimezone().replace(microsecond=0).isoformat()
-    print(f"[{timestamp}] {message}", flush=True)
+    report(f"[{timestamp}] {message}")
 
 
 def validate_date_arg(
@@ -1048,6 +1084,17 @@ def validate_date_arg(
         datetime.strptime(value, "%Y-%m-%d")
     except ValueError:
         parser.error(f"{argument_name} must use YYYY-MM-DD format")
+
+
+@contextmanager
+def stop_on_unwritable_disk() -> Iterator[None]:
+    """Mark local errors by origin; request errors can carry the same numbers."""
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno in UNWRITABLE_DISK_ERRORS:
+            raise UnwritableDisk(exc.errno, exc.strerror, exc.filename) from exc
+        raise
 
 
 def write_json(path: Path, payload: Any) -> None:

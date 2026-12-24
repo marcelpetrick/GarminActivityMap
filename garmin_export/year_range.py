@@ -4,6 +4,7 @@ import argparse
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from functools import partial
 from pathlib import Path
 
 from .cli import (
@@ -18,6 +19,8 @@ from .cli import (
     default_tokenstore,
     export_activities,
     load_local_env,
+    report,
+    run_command,
     validate_date_arg,
     verbose_log,
 )
@@ -48,16 +51,15 @@ class YearRangeConfig:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    config = parse_args(argv)
-    try:
-        client = authenticate_client(config.tokenstore)
-        results = export_year_range(client, config)
-    except (ExportFailed, ExportStopped) as exc:
-        print(str(exc))
-        return 1
+    return run_command(partial(export_command, argv))
 
+
+def export_command(argv: Sequence[str] | None) -> int:
+    config = parse_args(argv)
+    client = authenticate_client(config.tokenstore)
+    results = export_year_range(client, config)
     for line in describe_year_range_results(results):
-        print(line)
+        report(line)
     return 1 if any(result.failed_count for result in results) else 0
 
 
@@ -227,21 +229,21 @@ def export_year_range(
         if year <= today.year
     )
     if not years:
-        print(f"No years to export on or before {today.isoformat()}.")
+        report(f"No years to export on or before {today.isoformat()}.")
         return results
     executor = RequestExecutor(
         export_config_for_year(config, years[0], today), ExportProgress("", "")
     )
-    print(
+    report(
         f"Garmin year export: {len(years)} years "
         f"({years[0]} to {years[-1]}) into {config.output_root}"
     )
-    print(
+    report(
         "Existing activity files are kept and skipped, so only activities missing "
         "on disk are downloaded."
     )
     for position, year in enumerate(years, start=1):
-        print(f"Year {year} ({position}/{len(years)})")
+        report(f"Year {year} ({position}/{len(years)})")
         verbose_log(config.verbose, f"Exporting Garmin activities for {year}")
         try:
             result = export_activities(
@@ -250,7 +252,7 @@ def export_year_range(
         except ExportFailed, ExportStopped:
             # Completed years stay valid, so report them before giving up.
             for line in describe_year_range_results(results) if results else ():
-                print(line)
+                report(line)
             raise
         results.append(result)
         verbose_log(

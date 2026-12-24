@@ -15,6 +15,14 @@ class ExportStopped(RuntimeError):
     """The current run must stop making requests to Garmin."""
 
 
+class OutputClosed(ExportStopped):
+    """Nobody reads the command's output any more, for example after `| head`."""
+
+
+class UnwritableDisk(OSError):
+    """The disk takes no further file, so continuing would only discard downloads."""
+
+
 class ExportFailed(RuntimeError):
     """Login, activity listing or a local write failed; a later run may succeed."""
 

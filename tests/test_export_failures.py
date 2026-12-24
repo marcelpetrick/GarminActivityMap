@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import errno
+import io
 import json
+import os
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -139,13 +142,17 @@ def run_command(
     return status
 
 
-def fill_disk(monkeypatch: pytest.MonkeyPatch, is_full: Callable[[Path], bool]) -> None:
+def fill_disk(
+    monkeypatch: pytest.MonkeyPatch,
+    is_full: Callable[[Path], bool],
+    code: int = errno.ENOSPC,
+) -> None:
     """Let every write fail as soon as the condition holds for a file."""
     write = cli.write_json
 
     def write_json(path: Path, payload: Any) -> None:
         if is_full(path):
-            raise OSError(errno.ENOSPC, "No space left on device")
+            raise OSError(code, os.strerror(code))
         write(path, payload)
 
     monkeypatch.setattr(cli, "write_json", write_json)
@@ -234,3 +241,172 @@ def test_unwritable_state_does_not_hide_the_original_failure(
 
     with pytest.raises(expected, match=error):
         cli.export_activities(client, config)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("code", [errno.ENOSPC, errno.EDQUOT, errno.EROFS])
+@pytest.mark.parametrize("folder", ["activities", ".partial"])
+def test_disk_without_room_for_activities_stops_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, folder: str
+) -> None:
+    config = replace(dated_config(tmp_path), start_date=None, end_date=None)
+    client = FakeClient()
+    with monkeypatch.context() as patch:
+        # The small state file still fits, only the large activity files do not.
+        fill_disk(patch, lambda path: path.parent.name == folder, code)
+        with pytest.raises(ExportFailed, match="Could not write the export"):
+            cli.export_activities(client, config)
+
+    assert {activity_id for _, activity_id in client.detail_calls} == {"101"}
+    recorded = state(tmp_path)
+    assert recorded["status"] == "failed"
+    assert os.strerror(code) in recorded["stopped_reason"]
+    assert (recorded["failures"], recorded["pending"]) == (0, 3)
+    assert recorded["failed_activity_ids"] == []
+    # Only work that was really done is taken off the remaining requests.
+    done = 2 if folder == "activities" else 0
+    assert recorded["download_estimate"]["remaining_requests"] == 6 - done
+    assert not (tmp_path / "manifest.json").exists()
+
+    assert cli.export_activities(client, config).activity_count == 3
+    assert state(tmp_path)["status"] == "complete"
+
+
+def test_write_error_of_a_single_file_does_not_stop_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = replace(dated_config(tmp_path), start_date=None, end_date=None)
+    fill_disk(monkeypatch, lambda path: path.stem == "101", errno.ENAMETOOLONG)
+
+    result = cli.export_activities(FakeClient(), config)
+
+    assert (result.failed_count, result.activity_count) == (1, 2)
+    assert os.strerror(errno.ENAMETOOLONG) in result.failure_reasons["101"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ConnectionResetError(errno.ECONNRESET, "reset"),
+        BrokenPipeError(errno.EPIPE, "request pipe"),
+        TimeoutError("timed out"),
+        # The timeout of libcurl has the same number as a full disk.
+        OSError(errno.ENOSPC, "curl timeout"),
+    ],
+)
+def test_request_error_is_not_mistaken_for_a_local_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: OSError
+) -> None:
+    client = FakeClient()
+    fetch = client.get_activity
+
+    def get_activity(activity_id: str) -> dict[str, Any]:
+        if activity_id == "101":
+            raise error
+        return fetch(activity_id)
+
+    monkeypatch.setattr(client, "get_activity", get_activity)
+    config = replace(
+        dated_config(tmp_path), start_date=None, end_date=None, max_retries=0
+    )
+
+    result = cli.export_activities(client, config)
+
+    assert result.failure_reasons == {"101": str(error)}
+    assert result.activity_count == 2
+    assert state(tmp_path)["status"] == "incomplete"
+
+
+PERIOD_2020 = {
+    cli: ["--start-date", "2020-01-01", "--end-date", "2020-12-31", "--output-dir"],
+    year_range: COMMANDS[1][1],
+}
+
+
+class ClosingPipe(io.TextIOWrapper):
+    """A real pipe whose reader leaves as soon as it is sent a certain text."""
+
+    def __init__(self, marker: str) -> None:
+        self.reader, writer = os.pipe()
+        self.marker = marker
+        self.is_closed_by_reader = False
+        super().__init__(os.fdopen(writer, "wb"), encoding="utf-8")
+
+    def write(self, text: str) -> int:
+        if self.marker in text and not self.is_closed_by_reader:
+            self.is_closed_by_reader = True
+            os.close(self.reader)
+        return super().write(text)
+
+
+def run_with_closing_pipe(
+    monkeypatch: pytest.MonkeyPatch,
+    module: Any,
+    output: Path,
+    client: FakeClient,
+    marker: str,
+) -> int:
+    arguments = PERIOD_2020[module]
+    with monkeypatch.context() as patch, ClosingPipe(marker) as pipe:
+        patch.setattr(sys, "stdout", pipe)
+        status = run_command(patch, module, ["--verbose", *arguments], output, client)
+        assert pipe.is_closed_by_reader
+        # The interpreter does the same at exit and would complain on an error.
+        pipe.flush()
+    return status
+
+
+@pytest.mark.parametrize("module", [cli, year_range])
+@pytest.mark.parametrize(
+    ("marker", "completed"),
+    [
+        ("Collecting Garmin activity list", 0),
+        ("Collecting date window 2020-02-01", 0),
+        ("Export plan", 0),
+        ("Fetch activity payload", 0),
+        ("Fetch details payload", 0),
+        ("wrote activities/201.json", 1),
+    ],
+)
+def test_closed_output_stops_the_run_and_stays_resumable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    module: Any,
+    marker: str,
+    completed: int,
+) -> None:
+    output = tmp_path / "out"
+    folder = output if module is cli else output / "activities-2020"
+    client = FakeClient()
+
+    assert run_with_closing_pipe(monkeypatch, module, output, client, marker) == 1
+
+    recorded = state(folder)
+    assert recorded["status"] == "stopped"
+    assert "output was closed" in recorded["stopped_reason"]
+    assert (recorded["failures"], recorded["failure_reasons"]) == (0, {})
+    assert recorded["completed"] == completed
+    assert recorded["pending"] == recorded["total"] - completed
+    assert not (folder / "manifest.json").exists()
+
+    arguments = PERIOD_2020[module]
+    assert run_command(monkeypatch, module, arguments, output, client) == 0
+    assert state(folder)["status"] == "complete"
+    # Nothing that was already downloaded is requested again.
+    assert client.detail_calls == [("summary", "201"), ("details", "201")]
+
+
+@pytest.mark.parametrize("module", [cli, year_range])
+def test_closed_output_keeps_the_state_of_a_finished_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, module: Any
+) -> None:
+    output = tmp_path / "out"
+    folder = output if module is cli else output / "activities-2020"
+
+    status = run_with_closing_pipe(
+        monkeypatch, module, output, FakeClient(), "Export finished"
+    )
+
+    assert status == 1
+    assert state(folder)["status"] == "complete"
+    assert state(folder)["stopped_reason"] is None
+    assert (folder / "manifest.json").exists()
