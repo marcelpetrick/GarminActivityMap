@@ -173,7 +173,7 @@ class MapCanvas(QWidget):
         self._gesture_viewport: Viewport | None = None
         self._gesture_timer = QTimer(self)
         self._gesture_timer.setSingleShot(True)
-        self._gesture_timer.timeout.connect(self.finish_gesture)
+        self._gesture_timer.timeout.connect(self.settle_gesture)
 
     @property
     def total_track_count(self) -> int:
@@ -297,6 +297,7 @@ class MapCanvas(QWidget):
                 max(self.width(), 1),
                 max(self.height(), 1),
             )
+        self.move_world_edge()
         self.update()
 
     def move_world_edge(self) -> None:
@@ -340,6 +341,7 @@ class MapCanvas(QWidget):
             width=max(self.width(), 1),
             height=max(self.height(), 1),
         )
+        self.move_world_edge()
         super().resizeEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent | None) -> None:
@@ -368,7 +370,7 @@ class MapCanvas(QWidget):
             return
         if event.button() == Qt.MouseButton.LeftButton:
             self._last_drag_pos = None
-            self.finish_gesture()
+            self.settle_gesture()
 
     def mouseDoubleClickEvent(self, event: QMouseEvent | None) -> None:
         if event is None:
@@ -434,6 +436,11 @@ class MapCanvas(QWidget):
         self._gesture_pixmap = None
         self._gesture_viewport = None
         self.update()
+
+    def settle_gesture(self) -> None:
+        """Paint the reached view, with a world edge that does not cut it."""
+        self.move_world_edge()
+        self.finish_gesture()
 
     def _draw_gesture_cache(self, painter: QPainter) -> bool:
         if self._gesture_pixmap is None or self._gesture_viewport is None:

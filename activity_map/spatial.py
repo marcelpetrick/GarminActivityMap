@@ -79,18 +79,21 @@ def world_left_for_view(viewport: Viewport, tracks: tuple[RenderTrack, ...]) -> 
     The edge that suits the tracks is preferred, then the widest free part of the
     globe. The present edge stays if there is none.
     """
+    left, right = viewport.world_left, viewport.world_left + 1.0
     bounds = combined_projected_bounds(tracks)
-    if bounds is None:
-        return viewport.world_left
-    preferred = world_left_edge(bounds.min_x, bounds.max_x)
+    preferred = left if bounds is None else world_left_edge(bounds.min_x, bounds.max_x)
     view = viewport_bounds(viewport)
     spans = [(track.bounds.min_x, track.bounds.max_x) for track in tracks]
-    for room in (VIEW_SURROUNDINGS, 0.0):
-        # Beyond the present edges there is no map that could be cut.
-        shown = (
-            max(min(view.min_x, viewport.center.x - room), viewport.world_left),
-            min(max(view.max_x, viewport.center.x + room), viewport.world_left + 1.0),
-        )
+    for shown in (
+        # A view beyond a present edge counts in full, its surroundings do not.
+        (
+            min(view.min_x, max(viewport.center.x - VIEW_SURROUNDINGS, left)),
+            max(view.max_x, min(viewport.center.x + VIEW_SURROUNDINGS, right)),
+        ),
+        (view.min_x, view.max_x),
+        # Without room for all of the view, at least the map in it is not cut.
+        (max(view.min_x, left), min(view.max_x, right)),
+    ):
         occupied = [shown, *spans]
         if not any(range_contains_edge(preferred, *span) for span in occupied):
             return preferred

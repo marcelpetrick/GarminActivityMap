@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import date
 from itertools import pairwise
 from pathlib import Path
 
 import pytest
-from PyQt6.QtCore import QPointF
-from PyQt6.QtGui import QColor, QImage, QPixmap
+from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtGui import QColor, QImage, QMouseEvent, QPixmap
 from pytestqt.qtbot import QtBot
 
 from activity_map.geo import (
@@ -42,6 +43,7 @@ from activity_map.widgets import MapCanvas
 from tests.gui_helpers import (
     configure_gui_environment,
     drag_canvas,
+    mouse_event,
     wheel_canvas,
 )
 
@@ -387,6 +389,12 @@ def spanning(min_x: float, max_x: float) -> RenderTrack:
         # Tracks all around the globe, or all of the world in view.
         (0.5, 0.0, 1e6, ((0.2, 1.3),), 0.0),
         (0.5, 0.0, 400.0, ((0.95, 1.05),), 0.0),
+        # The view reaches beyond the line, with and without a track across it.
+        (0.99, 0.0, 1600.0, ((0.3, 0.4),), 0.569),
+        (0.99, 0.0, 1600.0, (), 0.49),
+        (0.8, 0.0, 1000.0, ((0.25, 0.26), (0.99, 1.01)), 0.328),
+        # No edge spares all of the view: the map in it and the track stay whole.
+        (0.9, 0.0, 1000.0, ((0.25, 0.55), (0.99, 1.01)), 0.13),
     ],
 )
 def test_world_edge_respects_the_view(
@@ -742,6 +750,237 @@ def test_new_crossing_track_can_be_reached_from_a_view_of_the_whole_world(
     assert canvas.viewport.center.x == pytest.approx(1.0 + 600.0 / zoom, abs=1e-9)
     assert empty_columns(rendered(canvas)) == []
     assert_every_track_can_be_reached(canvas)
+
+
+BERLIN = activity("berlin", 13.0, 13.002, 13.004)
+ALASKA = activity("alaska", -140.0, -139.998, -139.996)
+WHOLE_WORLD = Viewport(ProjectedPoint(0.5, 0.5), 400.0, 800, 500)
+# In a view of the whole world the line is 200 pixels right of the center.
+NEAR_LINE = QPointF(590.0, 250.0)
+ARCHIVES = [
+    (),
+    (BERLIN,),
+    (BERLIN, activity("x", *CROSSING, latitude=0.0)),
+    (BERLIN, ALASKA, activity("x", *CROSSING, latitude=0.0)),
+]
+
+
+def show_whole_world(
+    canvas: MapCanvas,
+    monkeypatch: pytest.MonkeyPatch,
+    tracks: tuple[ActivityTrack, ...],
+) -> None:
+    """Load tracks into a view of the whole world, which keeps its edge."""
+    cover_with_tiles(canvas, monkeypatch)
+    rendered(canvas)
+    canvas.viewport = WHOLE_WORLD
+    canvas.viewport_adjusted_by_user = True
+    canvas.append_prepared_tracks(tracks, prepare_tracks(tracks))
+    assert canvas.viewport == WHOLE_WORLD
+
+
+def zoom_and_settle(
+    canvas: MapCanvas, qtbot: QtBot, position: QPointF, steps: int
+) -> None:
+    for _ in range(abs(steps)):
+        wheel_canvas(canvas, position, 120 if steps > 0 else -120)
+    qtbot.waitUntil(lambda: canvas._gesture_pixmap is None)
+
+
+def blank_columns(image: QImage) -> list[int]:
+    """Columns of areas without tiles; a single one is where two tiles meet."""
+    empty = [image.pixelColor(x, 60).green() < 128 for x in range(image.width())]
+    return [
+        column for column, (left, right) in enumerate(pairwise(empty)) if left and right
+    ]
+
+
+def place_at(canvas: MapCanvas, position: QPointF) -> float:
+    return canvas.viewport.screen_to_world(ScreenPoint(position.x(), 0.0)).x % 1.0
+
+
+@pytest.mark.parametrize("tracks", ARCHIVES)
+@pytest.mark.parametrize("steps", [5, 8, 11])
+def test_zooming_in_from_the_whole_world_shows_both_sides_of_the_line(
+    canvas: MapCanvas,
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    tracks: tuple[ActivityTrack, ...],
+    steps: int,
+) -> None:
+    show_whole_world(canvas, monkeypatch, tracks)
+    place = place_at(canvas, NEAR_LINE)
+
+    zoom_and_settle(canvas, qtbot, NEAR_LINE, steps)
+
+    assert blank_columns(rendered(canvas)) == []
+    assert place_at(canvas, NEAR_LINE) == pytest.approx(place)
+    assert canvas.viewport.zoom == pytest.approx(400.0 * 1.18**steps)
+
+
+def test_zooming_in_requests_tiles_and_paints_the_track_beyond_the_line(
+    canvas: MapCanvas, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show_whole_world(canvas, monkeypatch, (BERLIN, activity("x", *CROSSING)))
+    line = project_point(TrackPoint(-17.0, 180.0))
+    canvas.viewport = replace(canvas.viewport, center=ProjectedPoint(0.5, line.y))
+    requested: list[TileCoordinate] = []
+    monkeypatch.setattr(canvas, "_tile_pixmap", lambda _: None)
+    monkeypatch.setattr(canvas, "_request_tile", requested.append)
+
+    zoom_and_settle(canvas, qtbot, QPointF(599.99, 250.0), 52)
+    requested.clear()
+    columns = track_columns(rendered(canvas))
+
+    count = 2 ** requested[0].zoom
+    assert {count - 1, 0} <= {tile.x for tile in requested}
+    # The track spans 0.02 degrees and is centered on the line.
+    middle = canvas.viewport.world_to_screen(ProjectedPoint(1.0, 0.0)).x
+    half = canvas.viewport.zoom * 0.01 / 360.0
+    assert half > 50.0
+    assert columns[0] == pytest.approx(middle - half, abs=3)
+    assert columns[-1] == pytest.approx(middle + half, abs=3)
+
+
+@pytest.mark.parametrize("tracks", ARCHIVES)
+def test_zooming_out_again_neither_jumps_nor_leaves_a_blank_area(
+    canvas: MapCanvas,
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    tracks: tuple[ActivityTrack, ...],
+) -> None:
+    show_whole_world(canvas, monkeypatch, tracks)
+    place = place_at(canvas, NEAR_LINE)
+    zoom_and_settle(canvas, qtbot, NEAR_LINE, 12)
+
+    for _ in range(12):
+        zoom_and_settle(canvas, qtbot, NEAR_LINE, -1)
+
+        assert place_at(canvas, NEAR_LINE) == pytest.approx(place)
+        if canvas.viewport.zoom > canvas.width():
+            assert blank_columns(rendered(canvas)) == []
+
+    # The world is as wide as before and still in one piece.
+    assert canvas.viewport.zoom == pytest.approx(400.0)
+    assert len(blank_columns(rendered(canvas))) == pytest.approx(400, abs=2)
+
+
+def test_world_edge_waits_for_the_end_of_a_zoom_gesture(
+    canvas: MapCanvas, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show_whole_world(canvas, monkeypatch, ARCHIVES[2])
+    wheel_canvas(canvas, NEAR_LINE, 120)
+    picture = canvas._gesture_pixmap
+
+    for _ in range(8):
+        wheel_canvas(canvas, NEAR_LINE, 120)
+        # The cached picture is reused, so that no step paints the whole map.
+        assert canvas._gesture_pixmap is picture
+        assert canvas.viewport.world_left == 0.0
+
+    qtbot.waitUntil(lambda: canvas._gesture_pixmap is None)
+    assert canvas.viewport.world_left > 0.0
+
+
+@pytest.mark.parametrize("tracks", ARCHIVES)
+def test_resizing_shows_both_sides_of_the_line(
+    canvas: MapCanvas,
+    monkeypatch: pytest.MonkeyPatch,
+    tracks: tuple[ActivityTrack, ...],
+) -> None:
+    canvas.resize(1200, 500)
+    show_whole_world(canvas, monkeypatch, tracks)
+    # Wider than the world in the large window, but not in the small one.
+    canvas.viewport = Viewport(ProjectedPoint(0.8, 0.5), 1_000.0, 1200, 500)
+
+    canvas.resize(800, 500)
+
+    assert blank_columns(rendered(canvas)) == []
+    assert canvas.viewport.center.x % 1.0 == pytest.approx(0.8)
+
+
+@pytest.mark.parametrize("longitudes", [(-175.0, -30.0), (30.0, 175.0)])
+def test_fitted_view_shows_both_sides_of_the_line(
+    canvas: MapCanvas,
+    monkeypatch: pytest.MonkeyPatch,
+    longitudes: tuple[float, float],
+) -> None:
+    cover_with_tiles(canvas, monkeypatch)
+    # The first picture delivers the resize event, which checks the edge too.
+    rendered(canvas)
+
+    canvas.set_tracks(
+        tuple(
+            activity(str(value), value, value + 0.002, value + 0.004)
+            for value in longitudes
+        )
+    )
+
+    assert len(canvas.render_tracks) == 2
+    assert not canvas.viewport_adjusted_by_user
+    assert blank_columns(rendered(canvas)) == []
+    assert_every_track_can_be_reached(canvas)
+
+
+def test_dragging_to_the_line_shows_the_other_side_on_release(
+    canvas: MapCanvas, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    show_whole_world(canvas, monkeypatch, (BERLIN,))
+    canvas.viewport = replace(WHOLE_WORLD, zoom=2_000.0)
+
+    drag_canvas(canvas, QPointF(700.0, 250.0), QPointF(-200.0, 250.0))
+
+    assert canvas.viewport.center.x % 1.0 == pytest.approx(0.95)
+    assert blank_columns(rendered(canvas)) == []
+
+
+def test_replay_after_zooming_in_paints_markers_on_both_sides_of_the_line(
+    canvas: MapCanvas, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    west = replace(
+        activity("w", 170.0, 170.002, 170.004, latitude=0.0),
+        local_start_date=date(2024, 1, 1),
+    )
+    east = replace(
+        activity("e", -170.0, -169.998, -169.996, latitude=0.0),
+        local_start_date=date(2024, 2, 1),
+    )
+    show_whole_world(canvas, monkeypatch, (BERLIN, west, east))
+    zoom_and_settle(canvas, qtbot, NEAR_LINE, 6)
+    line = canvas.viewport.world_to_screen(ProjectedPoint(1.0, 0.0)).x
+    offset = canvas.viewport.zoom * 10.0 / 360.0
+
+    canvas.set_replay_cutoff(date(2024, 1, 15))
+    first = track_columns(rendered(canvas))
+    canvas.set_replay_cutoff(date(2024, 2, 15))
+    both = track_columns(rendered(canvas))
+
+    assert first[0] == both[0] == pytest.approx(line - offset, abs=5)
+    assert first[-1] == pytest.approx(line - offset, abs=5)
+    assert both[-1] == pytest.approx(line + offset, abs=5)
+
+
+@pytest.mark.parametrize("tracks", ARCHIVES)
+def test_press_after_zooming_in_does_not_change_the_picture(
+    canvas: MapCanvas,
+    qtbot: QtBot,
+    monkeypatch: pytest.MonkeyPatch,
+    tracks: tuple[ActivityTrack, ...],
+) -> None:
+    show_whole_world(canvas, monkeypatch, tracks)
+    zoom_and_settle(canvas, qtbot, NEAR_LINE, 8)
+    before = rendered(canvas)
+
+    canvas.mousePressEvent(
+        mouse_event(
+            QMouseEvent.Type.MouseButtonPress,
+            NEAR_LINE,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+        )
+    )
+
+    assert rendered(canvas) == before
 
 
 @pytest.mark.parametrize(
