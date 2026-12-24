@@ -8,6 +8,7 @@ from datetime import date
 
 from .geo import (
     ProjectedPoint,
+    clamp,
     continuous_longitudes,
     haversine_distance_meters,
     project_point,
@@ -133,7 +134,10 @@ def prepare_track(
         if not bounds.min_x <= marker.x <= bounds.max_x:
             # Dropped points can pull the mean across the antimeridian.
             worlds = round((bounds.min_x + bounds.max_x) / 2.0 - marker.x)
-            marker = ProjectedPoint(marker.x + worlds, marker.y)
+            if worlds:
+                # Beside the drawn part it could lie beyond the edge of the map.
+                x = clamp(marker.x + worlds, bounds.min_x, bounds.max_x)
+                marker = ProjectedPoint(x, marker.y)
     return RenderTrack(
         activity_id=track.activity_id,
         name=track.name,

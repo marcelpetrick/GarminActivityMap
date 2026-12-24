@@ -153,20 +153,33 @@ def test_marker_lies_inside_the_track_bounds(last: float) -> None:
 @pytest.mark.parametrize(
     ("line", "sparse", "marker"),
     [
-        ((179.99, 179.992, 179.994), (180.2, 180.4, 180.6, 180.8), 1.0),
-        ((180.006, 180.008, 180.01), (179.2, 179.4, 179.6, 179.8), 0.0),
+        ((179.99, 179.992, 179.994), (180.2, 180.4, 180.6, 180.8), 179.994),
+        ((180.006, 180.008, 180.01), (179.2, 179.4, 179.6, 179.8), -179.994),
+        # Far across the ocean, from either side.
+        ((174.8, 174.802, 174.804), (200.0, 215.0, 230.0, 241.0), 174.804),
+        ((190.0, 190.002, 190.004), (175.0, 160.0, 145.0, 130.0), -170.0),
     ],
 )
-def test_marker_stays_in_the_world_of_the_drawn_part(
+def test_marker_stays_at_the_drawn_part_of_the_track(
     line: tuple[float, ...], sparse: tuple[float, ...], marker: float
 ) -> None:
     # The sparse points lie across the line and are too far apart to be drawn.
     track = prepared(activity("a", *line, *sparse))[0]
 
-    offset = (sum(line) + sum(sparse)) / 7.0 - 180.0
     assert len(track.segments) == 1
-    assert track.marker.x == pytest.approx(marker + offset / 360.0)
-    assert abs(track.marker.x - track.bounds.min_x) < 0.01
+    assert track.marker.x == pytest.approx(world_x(marker), abs=1e-9)
+    assert track.bounds.min_x <= track.marker.x <= track.bounds.max_x
+
+
+@pytest.mark.parametrize("direction", [1, -1])
+def test_marker_beside_the_drawn_part_stays_away_from_the_line(direction: int) -> None:
+    longitudes = [10.0, 10.002, 10.004, 20.0, 30.0, 40.0, 50.0]
+
+    track = prepared(activity("a", *(direction * value for value in longitudes)))[0]
+
+    mean = direction * sum(longitudes) / len(longitudes)
+    assert track.marker.x == pytest.approx(world_x(mean))
+    assert not track.bounds.min_x <= track.marker.x <= track.bounds.max_x
 
 
 def test_marker_inside_a_line_around_the_globe_stays() -> None:
@@ -1000,6 +1013,26 @@ def test_marker_of_a_track_with_dropped_points_is_painted(
 
     assert canvas.visible_track_count == 2
     assert [value for value in columns if abs(value - column) <= 10]
+
+
+@pytest.mark.parametrize(
+    ("longitudes", "column"),
+    [
+        ((174.8, 174.802, 174.804, 200.0, 215.0, 230.0, 241.0), 691),
+        ((190.0, 190.002, 190.004, 175.0, 160.0, 145.0, 130.0), 117),
+    ],
+)
+def test_marker_is_painted_inside_a_view_of_the_whole_world(
+    canvas: MapCanvas, longitudes: tuple[float, ...], column: int
+) -> None:
+    canvas.set_tracks((activity("a", *longitudes, latitude=0.0),))
+    # The world covers the columns from 100 to 700.
+    canvas.viewport = Viewport(ProjectedPoint(0.5, 0.5), 600.0, 800, 500)
+
+    columns = track_columns(rendered(canvas))
+
+    assert columns
+    assert columns == pytest.approx([column] * len(columns), abs=5)
 
 
 def test_new_batch_without_visible_tracks_keeps_the_view(canvas: MapCanvas) -> None:
