@@ -114,7 +114,7 @@ flowchart LR
 - `activity_map.filters` reports the date span of a prepared set and selects the tracks inside an inclusive, optionally open-ended range.
 - `activity_map.replay` maps replay progress onto a date span and reports which tracks have been reached, so the animation itself is pure and testable.
 - `activity_map.lod` selects screen-space detail under an explicit visible-point budget.
-- `activity_map.spatial` indexes projected track bounds, extends that index in place as new batches arrive, and returns only viewport-intersecting tracks, on either side of the antimeridian.
+- `activity_map.spatial` indexes projected track bounds, extends that index in place as new batches arrive, and returns only viewport-intersecting tracks, on either side of the antimeridian. At marker zoom, a track also counts when only its marker is in view.
 - `activity_map.qt_render` lazily retains requested Qt path levels and provides world transforms for batched drawing and cached backdrop geometry.
 - `activity_map.prepared_cache` stores versioned parsed-track and prepared-render snapshots under private local cache storage, keyed by source fingerprint, the parser tables, and the geometry parameters that produced them, with atomic replacement and removal of superseded entries.
 - `activity_map.tiles` chooses visible OpenStreetMap raster tiles, reads local cached tiles, and downloads missing tiles with a stable request identity and a shared download pace that respects the provider's usage policy.

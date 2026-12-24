@@ -109,6 +109,13 @@ class Viewport:
             world_left=self.world_left - worlds,
         )
 
+    def in_world(self, point: ProjectedPoint) -> ProjectedPoint:
+        """Return the place of a point in the shown world, both edges included."""
+        if self.world_left <= point.x <= self.world_left + 1.0:
+            return point
+        worlds = math.floor(point.x - self.world_left)
+        return ProjectedPoint(point.x - worlds, point.y)
+
 
 def project_point(point: TrackPoint) -> ProjectedPoint:
     latitude = clamp(

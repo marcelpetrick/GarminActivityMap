@@ -1131,6 +1131,82 @@ def test_marker_is_painted_inside_a_view_of_the_whole_world(
     assert columns == pytest.approx([column] * len(columns), abs=5)
 
 
+def with_dropped_points(longitude: float) -> ActivityTrack:
+    """A short drawn part, and a marker pulled far away by points that are not."""
+    line = (longitude, longitude + STEP, longitude + 2 * STEP)
+    sparse = tuple(float(value) for value in range(10, 71, 10))
+    return activity("a", *line, *sparse, latitude=0.0)
+
+
+@pytest.mark.parametrize("longitude", [-110.0, -60.0])
+def test_marker_apart_from_its_track_stays_after_zooming_in_and_out(
+    canvas: MapCanvas, qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, longitude: float
+) -> None:
+    show_whole_world(canvas, monkeypatch, (with_dropped_points(longitude),))
+    before = track_columns(rendered(canvas))
+    assert before
+
+    zoom_and_settle(canvas, qtbot, NEAR_LINE, 8)
+    zoom_and_settle(canvas, qtbot, NEAR_LINE, -8)
+
+    # The edge of the world now lies between the drawn part and the marker.
+    track = canvas.render_tracks[0]
+    assert track.bounds.max_x < canvas.viewport.world_left < track.marker.x
+    after = track_columns(rendered(canvas))
+    assert after == pytest.approx(before, abs=1)
+
+
+@pytest.mark.parametrize("world_left", [0.0, 0.4])
+def test_marker_is_painted_while_its_drawn_part_is_out_of_view(
+    canvas: MapCanvas, world_left: float
+) -> None:
+    canvas.set_tracks((with_dropped_points(-110.0),))
+    track = canvas.render_tracks[0]
+    canvas.viewport = Viewport(track.marker, 4_000.0, 800, 500, world_left)
+
+    columns = track_columns(rendered(canvas))
+
+    assert canvas.visible_track_count == 1
+    assert columns == pytest.approx([400] * len(columns), abs=4)
+    assert columns
+
+
+def test_marker_out_of_view_does_not_make_a_track_visible(canvas: MapCanvas) -> None:
+    canvas.set_tracks((with_dropped_points(-110.0),))
+    marker = canvas.render_tracks[0].marker
+    at_marker = Viewport(marker, 8_000.0, 800, 500)
+
+    assert visible_tracks(canvas.spatial_index, at_marker) == (0,)
+    # Lines replace the markers from here on.
+    lines = replace(at_marker, zoom=8_001.0)
+    assert visible_tracks(canvas.spatial_index, lines) == ()
+    for delta_x, delta_y in ((500.0, 0.0), (-500.0, 0.0), (0.0, 300.0), (0.0, -300.0)):
+        beside = at_marker.pan(delta_x, delta_y)
+        assert visible_tracks(canvas.spatial_index, beside) == ()
+
+
+@pytest.mark.parametrize(
+    ("world_left", "x", "shown"),
+    [
+        (0.0, 0.3, 0.3),
+        (0.0, 1.25, 0.25),
+        # Both ends of the shown world belong to it.
+        (0.0, 0.0, 0.0),
+        (0.0, 1.0, 1.0),
+        (0.5, 0.5, 0.5),
+        (0.5, 1.5, 1.5),
+        (0.5, 0.25, 1.25),
+        (0.5, 1.75, 0.75),
+    ],
+)
+def test_point_has_one_place_in_the_shown_world(
+    world_left: float, x: float, shown: float
+) -> None:
+    view = Viewport(ProjectedPoint(0.9, 0.5), 1_000.0, 800, 500, world_left)
+
+    assert view.in_world(ProjectedPoint(x, 0.25)) == ProjectedPoint(shown, 0.25)
+
+
 def test_new_batch_without_visible_tracks_keeps_the_view(canvas: MapCanvas) -> None:
     canvas.viewport_adjusted_by_user = True
     before = canvas.viewport

@@ -674,12 +674,13 @@ class MapCanvas(QWidget):
             self.last_lod_tolerance = 0.0
             painter.setBrush(color)
             painter.setPen(Qt.PenStyle.NoPen)
-            for view, indexes in self._placed_tracks(visible_indexes):
-                for index in indexes:
-                    geometry = geometry_for_zoom(self.render_tracks[index], view.zoom)
-                    for marker in geometry.markers:
-                        screen = view.world_to_screen(marker)
-                        painter.drawEllipse(QPointF(screen.x, screen.y), 3.0, 3.0)
+            view = self.viewport
+            for index in visible_indexes:
+                geometry = geometry_for_zoom(self.render_tracks[index], view.zoom)
+                for marker in geometry.markers:
+                    # The marker can lie in another world than the drawn part.
+                    screen = view.world_to_screen(view.in_world(marker))
+                    painter.drawEllipse(QPointF(screen.x, screen.y), 3.0, 3.0)
         painter.restore()
 
     def _draw_track_names(

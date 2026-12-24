@@ -10,7 +10,12 @@ from .geo import (
     widest_gap_middle,
     world_left_edge,
 )
-from .render import ProjectedBounds, RenderTrack, combined_projected_bounds
+from .render import (
+    MARKER_MAX_ZOOM,
+    ProjectedBounds,
+    RenderTrack,
+    combined_projected_bounds,
+)
 
 DEFAULT_GRID_SIZE = 256
 # Part of the world on each side of a view that its edge avoids if possible.
@@ -57,14 +62,33 @@ class TrackSpatialIndex:
 def visible_tracks(index: TrackSpatialIndex, viewport: Viewport) -> tuple[int, ...]:
     """Return the tracks in view, each at its one place in the shown world."""
     if viewport.world_left <= 0.0:
-        return index.query(viewport_bounds(viewport))
-    return tuple(
-        sorted(
-            track_index
-            for worlds in (0, 1)
-            for track_index in index.query(viewport_bounds(viewport.shifted(worlds)))
-            if world_shift(index.tracks[track_index], viewport) == worlds
+        visible = index.query(viewport_bounds(viewport))
+    else:
+        visible = tuple(
+            sorted(
+                track_index
+                for worlds in (0, 1)
+                for track_index in index.query(
+                    viewport_bounds(viewport.shifted(worlds))
+                )
+                if world_shift(index.tracks[track_index], viewport) == worlds
+            )
         )
+    if viewport.zoom > MARKER_MAX_ZOOM:
+        return visible
+    # Dropped points can pull a marker far away from the drawn part of its track.
+    return tuple(sorted({*visible, *tracks_with_marker_in_view(index, viewport)}))
+
+
+def tracks_with_marker_in_view(
+    index: TrackSpatialIndex, viewport: Viewport
+) -> tuple[int, ...]:
+    view = viewport_bounds(viewport)
+    markers = (viewport.in_world(track.marker) for track in index.tracks)
+    return tuple(
+        track_index
+        for track_index, marker in enumerate(markers)
+        if view.min_x <= marker.x <= view.max_x and view.min_y <= marker.y <= view.max_y
     )
 
 
