@@ -42,14 +42,14 @@ The tracks in this screenshot are synthetic.
 
 **Note: project is generated with AI.**
 
-- Version: `0.0.142`
+- Version: `0.0.143`
 - Runtime: Python 3.14 (the version used for development, the local pipeline, and CI)
 
 ## Project Size
 
 <!-- project-metrics:start -->
 
-Measured for version `0.0.142` with `python scripts/project_metrics.py`.
+Measured for version `0.0.143` with `python scripts/project_metrics.py`.
 
 | Area | Files | Lines | Code lines | Classes | Functions |
 |---|---:|---:|---:|---:|---:|
