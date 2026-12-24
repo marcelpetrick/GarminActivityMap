@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from functools import lru_cache
 
+from PyQt6.QtCore import QPointF
 from PyQt6.QtGui import QPainterPath, QTransform
 
-from .geo import ProjectedPoint, Viewport, project_point
+from .geo import ProjectedPoint, ScreenPoint, Viewport, project_point
 from .models import TrackPoint
 from .render import RenderTrack
 
@@ -75,6 +77,21 @@ def viewport_transform(viewport: Viewport) -> QTransform:
         viewport.zoom,
         viewport.width / 2.0 - viewport.center.x * viewport.zoom,
         viewport.height / 2.0 - viewport.center.y * viewport.zoom,
+    )
+
+
+def snap_to_device(point: ScreenPoint, to_device: QTransform) -> QPointF:
+    """Move a point to the nearest corner of a physical pixel.
+
+    Neighbours that share a fractional edge can leave a line of pixels between
+    them unpainted, because the painter rounds each of them on its own.
+    The transform may scale and move, but not rotate.
+    """
+    scale_x, scale_y = to_device.m11(), to_device.m22()
+    left, top = to_device.dx(), to_device.dy()
+    return QPointF(
+        (math.floor(point.x * scale_x + left + 0.5) - left) / scale_x,
+        (math.floor(point.y * scale_y + top + 0.5) - top) / scale_y,
     )
 
 

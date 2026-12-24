@@ -74,6 +74,7 @@ from .qt_render import (
     RetainedTrackPaths,
     prepare_backdrop_paths,
     prepare_retained_paths,
+    snap_to_device,
     viewport_transform,
 )
 from .render import (
@@ -505,6 +506,7 @@ class MapCanvas(QWidget):
         painter.save()
         self._clip_to_world(painter)
         painter.setOpacity(self.tile_opacity)
+        to_device = painter.deviceTransform()
         for position in visible_tiles(self.viewport):
             coordinate = position.source
             pixmap = self._tile_pixmap(coordinate)
@@ -522,9 +524,9 @@ class MapCanvas(QWidget):
             bottom_right = self.viewport.world_to_screen(bounds.bottom_right)
             painter.drawPixmap(
                 QRectF(
-                    QPointF(top_left.x, top_left.y),
-                    QPointF(bottom_right.x, bottom_right.y),
-                ).normalized(),
+                    snap_to_device(top_left, to_device),
+                    snap_to_device(bottom_right, to_device),
+                ),
                 pixmap,
                 QRectF(pixmap.rect()),
             )

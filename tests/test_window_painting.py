@@ -14,6 +14,7 @@ from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRect, QRectF,
 from PyQt6.QtGui import (
     QColor,
     QFont,
+    QImage,
     QLinearGradient,
     QPainter,
     QPen,
@@ -23,9 +24,10 @@ from PyQt6.QtGui import (
 from pytestqt.qtbot import QtBot
 
 import activity_map.widgets as widgets
-from activity_map.geo import ProjectedPoint, Viewport
+from activity_map.geo import ProjectedPoint, ScreenPoint, Viewport
 from activity_map.lod import LodSelection
 from activity_map.models import ActivityTrack, TrackPoint
+from activity_map.qt_render import snap_to_device
 from activity_map.render import RenderTrack
 from activity_map.tiles import TileCoordinate
 from activity_map.widgets import MapCanvas
@@ -52,6 +54,9 @@ class RecordingPainter:
 
     def __getattr__(self, name: str) -> Callable[..., None]:
         return lambda *args: self.calls.append((name, args))
+
+    def deviceTransform(self) -> QTransform:
+        return QTransform()
 
     def named(self, name: str) -> list[tuple[object, ...]]:
         return [args for called, args in self.calls if called == name]
@@ -533,6 +538,75 @@ def test_tiles_are_drawn_and_missing_or_stale_ones_requested(
     assert views == [VIEW]
     assert requested == [missing, stale]
     assert list(canvas.tile_refresh_attempted) == [retried, stale]
+
+
+def painted_tile_values(canvas: MapCanvas, ratio: float, shift: float) -> set[int]:
+    """Return the distinct pixels of the tile layer on a transparent image."""
+    image = QImage(
+        round(canvas.width() * ratio),
+        round(canvas.height() * ratio),
+        QImage.Format.Format_ARGB32_Premultiplied,
+    )
+    image.setDevicePixelRatio(ratio)
+    image.fill(0)
+    painter = QPainter(image)
+    # As in the paint event, and moved like a canvas inside a scaled window.
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.translate(shift, shift)
+    canvas._draw_tiles(painter)
+    painter.end()
+    bits = image.constBits()
+    assert bits is not None
+    return set(memoryview(bits.asstring(image.sizeInBytes())).cast("I"))
+
+
+@pytest.mark.parametrize("shift", [0.0, -0.4])
+@pytest.mark.parametrize("ratio", [1.0, 1.25, 1.5, 2.0])
+def test_neighbouring_tiles_leave_no_gap_and_do_not_overlap(
+    canvas: MapCanvas, monkeypatch: pytest.MonkeyPatch, ratio: float, shift: float
+) -> None:
+    pixmap = QPixmap(8, 8)
+    pixmap.fill(QColor("#c86432"))
+    monkeypatch.setattr(canvas, "_tile_pixmap", lambda _: pixmap)
+    monkeypatch.setattr(canvas, "_request_tile", lambda _: None)
+    canvas.set_tile_layer_enabled(True)
+    # Half transparent: a gap is lighter and a double-painted line is darker.
+    canvas.set_tile_opacity(50)
+    canvas.resize(401, 301)
+
+    seams = []
+    for step in range(12):
+        zoom = 256.0 * 2.0 ** (4.0 + step * 1.23)
+        # The first view has a tile corner in its middle, on half a pixel.
+        for offset in (0.0, 0.3, 77.77):
+            center = 0.5 + offset / zoom
+            canvas.viewport = Viewport(ProjectedPoint(center, center), zoom, 401, 301)
+            values = painted_tile_values(canvas, ratio, shift)
+            if len(values) != 1 or 0 in values:
+                seams.append((zoom, offset))
+
+    assert seams == []
+
+
+@pytest.mark.parametrize("ratio", [1.0, 1.25, 1.5, 2.0])
+def test_snapped_points_stay_within_half_a_physical_pixel(ratio: float) -> None:
+    to_device = QTransform(ratio, 0.0, 0.0, ratio, 0.3, -0.7)
+
+    for step in range(200):
+        point = ScreenPoint(step * 1.37 - 90.0, 120.0 - step * 0.83)
+        snapped = to_device.map(snap_to_device(point, to_device))
+        exact = to_device.map(QPointF(point.x, point.y))
+
+        assert snapped.x() == pytest.approx(round(snapped.x()), abs=1e-9)
+        assert snapped.y() == pytest.approx(round(snapped.y()), abs=1e-9)
+        assert abs(snapped.x() - exact.x()) <= 0.5 + 1e-9
+        assert abs(snapped.y() - exact.y()) <= 0.5 + 1e-9
+
+
+def test_points_between_two_pixels_snap_to_the_right_and_down() -> None:
+    snapped = snap_to_device(ScreenPoint(2.5, -1.5), QTransform())
+
+    assert snapped == QPointF(3.0, -1.0)
 
 
 def test_reading_a_tile_marks_it_as_recently_used(canvas: MapCanvas) -> None:
