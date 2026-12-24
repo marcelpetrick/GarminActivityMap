@@ -41,9 +41,10 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="$(python scripts/check_version.py)"
-          # A tag without a release is an interrupted publication, so ignore tags.
+          # A tag or a draft alone is an interrupted publication, so ignore both.
+          PUBLISHED="$(gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName')"
           RELEASED=false
-          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+          if grep -Fxq "v${VERSION}" <<< "${PUBLISHED}"; then
             RELEASED=true
           fi
           printf 'version=%s\n' "${VERSION}" | tee -a "${GITHUB_OUTPUT}"
@@ -151,6 +152,15 @@ jobs:
           } > release-notes.md
           cat release-notes.md
 
+      - name: Upload release assets as a workflow artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-assets
+          path: release-assets/*
+          if-no-files-found: error
+          # An earlier attempt of this run may have uploaded it already.
+          overwrite: true
+
       - name: Create or verify the annotated tag
         run: |
           set -euo pipefail
@@ -164,6 +174,7 @@ jobs:
             if [[ "${REMOTE_TAG_COMMIT}" != "${GITHUB_SHA}" ]]; then
               printf 'Existing tag %s points to %s, not release commit %s.\n' \
                 "${TAG}" "${REMOTE_TAG_COMMIT}" "${GITHUB_SHA}" >&2
+              printf 'Rerun the workflow of that commit or bump the version.\n' >&2
               exit 1
             fi
             printf 'Reusing existing tag %s at %s.\n' "${TAG}" "${GITHUB_SHA}"
@@ -177,17 +188,33 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Rerunning only the failed jobs keeps the old answer of the version job,
+          # so look again. A published release is complete and never changed.
+          PUBLISHED="$(gh release list --exclude-drafts --limit 1000 --json tagName --jq '.[].tagName')"
+          if grep -Fxq "${TAG}" <<< "${PUBLISHED}"; then
+            printf 'Release %s is already published; nothing to do.\n' "${TAG}"
+            exit 0
+          fi
+          # Drafts left by an interrupted attempt may lack assets. Delete them by
+          # ID, because a tag name could also match a published release.
+          DRAFTS="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq ".[] | select(.draft and .tag_name == \"${TAG}\") | .id")"
+          for DRAFT in ${DRAFTS}; do
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/${DRAFT}"
+          done
+          # Late reruns of old versions must not replace the latest release.
+          LATEST=false
+          NEWEST="$(printf '%s\n' "${PUBLISHED}" "${TAG}" | sort -V | tail -n 1)"
+          if [[ "${NEWEST}" == "${TAG}" ]]; then
+            LATEST=true
+          fi
+          # Publish only after every asset is uploaded.
           gh release create "${TAG}" release-assets/* \
+            --draft \
             --target "${GITHUB_SHA}" \
             --title "Garmin Activity Map ${TAG}" \
             --notes-file release-notes.md
-
-      - name: Upload release assets as a workflow artifact
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: release-assets
-          path: release-assets/*
-          if-no-files-found: error
+          gh release edit "${TAG}" --draft=false --latest="${LATEST}"
 
   badges:
     name: Publish the badge data
