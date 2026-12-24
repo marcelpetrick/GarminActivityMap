@@ -16,7 +16,7 @@ class ExportStopped(RuntimeError):
 
 
 class OutputClosed(ExportStopped):
-    """Nobody reads the command's output any more, for example after `| head`."""
+    """The command's output is closed or unwritable, for example after `| head`."""
 
 
 class UnwritableDisk(OSError):

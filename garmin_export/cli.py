@@ -189,14 +189,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def run_command(command: Callable[[], int]) -> int:
-    """Print an expected failure and end quietly when nobody reads the output."""
+    """Print an expected failure and end quietly when the output is broken."""
     try:
         try:
             return command()
         except (ExportFailed, ExportStopped) as exc:
             report(str(exc))
     except OutputClosed:
-        # The interpreter flushes the unread rest at exit, which must not fail.
+        # The interpreter flushes the unwritten rest at exit, which must not fail.
         with open(os.devnull, "w") as devnull:
             os.dup2(devnull.fileno(), sys.stdout.fileno())
     return 1
@@ -1059,12 +1059,17 @@ def date_range_label(config: ExportConfig) -> str:
 
 def report(message: str) -> None:
     try:
-        # Flushed, so that a closed pipe is noticed here and not at exit.
+        # Flushed, so that a broken output is noticed here and not at exit.
         print(message, flush=True)
     except BrokenPipeError as exc:
         raise OutputClosed(
             "Stopped export because its output was closed; "
             "remaining activities are pending. Resume later."
+        ) from exc
+    except OSError as exc:
+        raise OutputClosed(
+            "Stopped export because its output could not be written: "
+            f"{failure_reason(exc)}; remaining activities are pending. Resume later."
         ) from exc
 
 

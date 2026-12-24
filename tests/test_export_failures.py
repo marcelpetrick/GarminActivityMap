@@ -410,3 +410,68 @@ def test_closed_output_keeps_the_state_of_a_finished_export(
     assert state(folder)["status"] == "complete"
     assert state(folder)["stopped_reason"] is None
     assert (folder / "manifest.json").exists()
+
+
+class FullDevice(io.TextIOWrapper):
+    """A buffered output on a real full device, starting at a certain text."""
+
+    def __init__(self, path: Path, marker: str) -> None:
+        self.marker = marker
+        self.is_full = False
+        super().__init__(path.open("wb"), encoding="utf-8")
+
+    def write(self, text: str) -> int:
+        if self.marker in text and not self.is_full:
+            self.is_full = True
+            with open("/dev/full", "wb") as full:
+                os.dup2(full.fileno(), self.fileno())
+        return super().write(text)
+
+
+@pytest.mark.parametrize(
+    ("module", "marker", "folder"),
+    [
+        (cli, "Collecting Garmin activity list", "."),
+        (cli, "Export plan", "."),
+        # The first line of a year range comes before any year has a state.
+        (year_range, "Garmin year export", None),
+        (year_range, "Collecting Garmin activity list", "activities-2020"),
+    ],
+)
+def test_unwritable_output_stops_the_run_with_its_own_reason(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    module: Any,
+    marker: str,
+    folder: str | None,
+) -> None:
+    output = tmp_path / "out"
+    client = FakeClient()
+    arguments = PERIOD_2020[module]
+    with (
+        monkeypatch.context() as patch,
+        FullDevice(tmp_path / "log", marker) as device,
+    ):
+        patch.setattr(sys, "stdout", device)
+        assert run_command(patch, module, arguments, output, client) == 1
+        assert device.is_full
+        # The interpreter flushes the kept text at exit in the same way.
+        device.flush()
+
+    assert capfd.readouterr() == ("", "")
+    assert client.detail_calls == []
+    if folder is None:
+        assert not output.exists()
+    else:
+        recorded = state(output / folder)
+        assert recorded["status"] == "stopped"
+        assert recorded["stopped_reason"] == (
+            "Stopped export because its output could not be written: "
+            f"[Errno {errno.ENOSPC}] {os.strerror(errno.ENOSPC)}; "
+            "remaining activities are pending. Resume later."
+        )
+        assert not (output / folder / "manifest.json").exists()
+
+    assert run_command(monkeypatch, module, arguments, output, client) == 0
+    assert state(output / (folder or "activities-2020"))["status"] == "complete"
