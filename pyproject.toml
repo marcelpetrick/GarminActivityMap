@@ -6,7 +6,7 @@ license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = [
-  "garminconnect==0.3.22",
+  "garminconnect==0.3.23",
   "curl-cffi==0.17.1",
   "PyQt6==6.12.2",
   "PyQt6-Qt6==6.12.1",
@@ -23,7 +23,7 @@ include = ["activity_map*", "garmin_export*"]
 [project.optional-dependencies]
 dev = [
   "build==1.6.1",
-  "coverage==7.18.0",
+  "coverage==7.18.1",
   "mutmut==3.10.0",
   "mypy==2.5.0",
   "pytest-cov==7.1.0",
